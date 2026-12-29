@@ -2,7 +2,7 @@
 [handoff]
 enabled = true
 auto_create = false
-auto_archive = false
+history_mode = "keep"
 persistent_effort = "stop"  # "ultra" opts into the conversion
 max_rounds = 78
 parallel_max_rounds = 65

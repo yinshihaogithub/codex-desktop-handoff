@@ -47,7 +47,7 @@ const baseTitleHandoff = (originHandoff.title || "").replace(/^(?:(?:接续\s*·
 const nextHandoff = parseHandoff(await tools.mcp__codex_app__create_thread({
   target:targetHandoff, model:jobHandoff.model, thinking:thinkingHandoff,
   prompt:jobHandoff.prompt+(noteHandoff?"\n"+noteHandoff:""),
-  title:(englishHandoff ? "[Part "+jobHandoff.next_segment+"] " : "【第"+jobHandoff.next_segment+"段】")+Array.from(baseTitleHandoff).slice(0,70).join("")
+  title:jobHandoff.title ?? (englishHandoff ? "[Part "+jobHandoff.next_segment+"] " : "【第"+jobHandoff.next_segment+"段】")+Array.from(baseTitleHandoff).slice(0,70).join("")
 }));
 const childHandoff = nextHandoff.thread?.id ?? nextHandoff.threadId ?? nextHandoff.id;
 if (typeof childHandoff!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(childHandoff)

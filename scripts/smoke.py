@@ -35,6 +35,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert conf.read_bytes() == raw and json.loads(hooks.read_bytes()) == other
     run(*args)
     conf.write_bytes(conf.read_bytes()+b'\n# added later\n[local_preferences]\nkeep = true\n')
+    grouping = run("upgrade","--config","examples/group.zh-CN.toml","--accept-hooks")
+    assert grouping["settings"]["handoff"]["history_mode"] == "group"
+    assert run("doctor")["options"]["history_mode"] == "group"
     enabled = home/"reviewed.toml"
     enabled.write_text((ROOT/"examples/auto.zh-CN.toml").read_text().replace("pre_tool_guard = false","pre_tool_guard = true"))
     upgrade = ("upgrade","--config",str(enabled),"--accept-hooks")

@@ -25,7 +25,7 @@ async function test(mode){
       }
       assert.equal(cmd,"helper claim 'test-model' '/fake/root' r1");
       claims++;
-      return {exit_code:mode==="duplicate"?1:0,output:JSON.stringify({next_segment:3,model:mode==="changed"?"other":"test-model",cwd:old.cwd,prompt:"阅读 HANDOFF.md 继续执行"})};
+      return {exit_code:mode==="duplicate"?1:0,output:JSON.stringify({next_segment:3,title:mode==="group"?"【第3段】新主题":null,model:mode==="changed"?"other":"test-model",cwd:old.cwd,prompt:"阅读 HANDOFF.md 继续执行"})};
     },
     mcp__codex_app__read_thread:async args=>{
       assert.equal(args.threadId,nextId);
@@ -35,7 +35,7 @@ async function test(mode){
     mcp__codex_app__create_thread:async job=>{
       requests++;
       assert.equal(job.model,old.model);
-      assert.equal(job.title,"【第3段】测试");
+      assert.equal(job.title,mode==="group"?"【第3段】新主题":"【第3段】测试");
       assert.equal(job.thinking,effort==="persistent"?"ultra":effort);
       if (effort==="persistent") assert.match(job.prompt,/persistent.*ultra/);
       else assert.equal(job.prompt,"阅读 HANDOFF.md 继续执行");
@@ -66,7 +66,7 @@ async function test(mode){
   }
   console.log("OK",mode);
 }
-for(const mode of ["project","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown"])await test(mode);
+for(const mode of ["project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown"])await test(mode);
 
 // 只模拟桌面工具。每个场景都核对旧会话 ID、来源以及是否发出归档请求。
 const archive = (await fs.readFile(new URL("../src/archive.js",import.meta.url),"utf8"))

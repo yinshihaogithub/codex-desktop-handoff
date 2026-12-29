@@ -2,9 +2,9 @@
 
 [简体中文](README.zh-CN.md) · [Configuration](docs/configuration.md) · [Privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)
 
-A local macOS helper for long Codex Desktop tasks. It counts distinct responses across the main thread and its agents, tracks recent context usage and asks the assistant to save short checkpoints. With explicit opt-in it can request a fresh conversation, resume from a summary and archive the previous conversation after verification.
+A local macOS helper for long Codex Desktop tasks. It counts distinct responses across the main thread and its agents, tracks recent context usage and asks the assistant to save short checkpoints. With explicit opt-in it can request a fresh conversation, resume from a summary and keep related chats in one sidebar section or archive the previous chat after verification.
 
-**0.1.0 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
+**0.2.0 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
 
 ## Try it without changing Codex
 
@@ -16,6 +16,10 @@ python3 -IS scripts/demo.py
 ```
 
 The demo shows a normal progress event, a checkpoint and a threshold crossing. To test the full handoff with simulated desktop tools, install Node.js 20+ and run `node tests/test_flow.mjs`.
+
+## Choose how to keep history
+
+Set `handoff.history_mode` in a private preset. With `auto_create = true`, `group` puts the two verified chats in a native sidebar section, `keep` leaves them where they are, and `archive` requests archiving only the immediate source. The [group preset](examples/group.zh-CN.toml) enables automatic creation and grouping. Choose `language = "en"` for English prompts. Grouping keeps the project and working directory intact. Check [compatibility and failure handling](docs/configuration.md) before enabling it.
 
 ## Install on a Mac
 

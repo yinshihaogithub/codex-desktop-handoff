@@ -9,7 +9,9 @@ flowchart LR
   E -->|claim| F[claimed]
   F -->|create once and bind| G[Recipient verified]
   G -->|receive| H[received]
-  H -->|optional| I[Archive verification]
+  H -->|archive| I[Archive verification]
+  H -->|group| K[Verify section membership]
+  H -->|keep| L[Leave both chats in place]
   D -->|skip with reason| J[skipped]
 ```
 
@@ -22,3 +24,5 @@ A checkpoint is written only after the assistant submits five nonempty sections.
 `skip` 必须带原因。可选 `completed`、`paused`、`cancelled`、`waiting`、`denied`。完成后先忽略 skip 自身的工具回执，如果同轮继续调用工具，再次请求交接。暂停、等待和权限不足时保留待复核意图，禁止沿用旧轮次的创建请求。所有跳过都只是当前轮的决策。
 
 Archive is optional. One recipient can request it once after successful receipt. The previous turn must match, finish successfully and remain idle. A final read and the archive request are separate desktop operations. A change in that gap may still race. The worker records whether the archive was confirmed, skipped or unconfirmed.
+
+分组只发生在接手码核销之后。接手方释放状态锁，再通过本机 app-server 查询两个未归档会话的精确编号。来源已有分组时沿用其编号，否则独立建组，不按名字合并。移动前后分别核对成员，回执和接手结果独立记录。桌面接口无法原子完成建组、移动和改名，执行期间并发的手工操作仍可能影响结果。

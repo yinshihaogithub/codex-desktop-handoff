@@ -2,9 +2,9 @@
 from pathlib import Path
 import tomllib
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SCHEMA = {
-    "handoff": dict(enabled=bool, auto_create=bool, auto_archive=bool,
+    "handoff": dict(enabled=bool, auto_create=bool, history_mode=("keep", "group", "archive"),
                     persistent_effort=("stop", "ultra"), max_rounds=(2, 1000000),
                     parallel_max_rounds=(1, 1000000), max_context_tokens=(1000, 100000000),
                     reminder_interval=(1, 100), pre_tool_guard=bool),
@@ -23,6 +23,12 @@ def parse(data):
     cfg = tomllib.loads(data.decode("utf-8"))
     if cfg.keys() != SCHEMA.keys():
         raise ValueError("Expected sections: " + ", ".join(SCHEMA))
+    # v0.1 只支持归档开关，严格按原配置迁移，禁止同时给出两套指令。
+    handoff = cfg["handoff"]
+    if isinstance(handoff, dict) and "auto_archive" in handoff:
+        if "history_mode" in handoff or type(handoff["auto_archive"]) is not bool:
+            raise ValueError("Use either history_mode or a legacy boolean auto_archive")
+        handoff["history_mode"] = "archive" if handoff.pop("auto_archive") else "keep"
     for section, rules in SCHEMA.items():
         item = cfg[section]
         if not isinstance(item, dict) or item.keys() != rules.keys():
@@ -43,8 +49,8 @@ def parse(data):
     handoff, clean = cfg["handoff"], cfg["cleanup"]
     if handoff["parallel_max_rounds"] > handoff["max_rounds"]:
         raise ValueError("parallel_max_rounds must not exceed max_rounds")
-    if not handoff["auto_create"] and (handoff["auto_archive"] or handoff["pre_tool_guard"]):
-        raise ValueError("auto_archive and pre_tool_guard require auto_create")
+    if not handoff["auto_create"] and (handoff["history_mode"] != "keep" or handoff["pre_tool_guard"]):
+        raise ValueError("archive, group and pre_tool_guard require auto_create")
     if clean["state_retention_days"] < clean["handoff_retention_days"]:
         raise ValueError("state_retention_days must cover handoff_retention_days")
     if cfg["agents"]["wrap_wait_seconds"] > cfg["agents"]["wait_seconds"]:

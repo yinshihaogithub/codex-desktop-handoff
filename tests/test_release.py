@@ -23,7 +23,7 @@ class Release(unittest.TestCase):
         raw = (ROOT/"examples/config.toml").read_bytes()
         parse = self.h.SETTINGS["parse"]
         for old, bad in [(b"max_rounds = 78", b"max_rounds = false"),
-                         (b"enabled = false", b"enabled = 1"), (b"auto_archive = false", b"auto_archive = true"),
+                         (b"enabled = false", b"enabled = 1"), (b'history_mode = "keep"', b'history_mode = "archive"'),
                          (b"= 30", b"= 1"), (b"[40, 55]", b"[55, 40]"), (b"show_progress", b"typo")]:
             with self.assertRaises(ValueError):
                 parse(raw.replace(old,bad))
@@ -41,7 +41,7 @@ class Release(unittest.TestCase):
         self.assertNotEqual(self.f.tool("stage",body=self.f.body,check=False).returncode,0)
 
     def test_disable_features(self):
-        self.h.OPTIONS["auto_archive"] = False
+        self.h.OPTIONS["history_mode"] = "keep"
         self.h.DISPLAY["show_progress"] = False
         self.h.CFG["checkpoint"]["enabled"] = False
         msg = self.f.trigger()["hookSpecificOutput"]["additionalContext"]

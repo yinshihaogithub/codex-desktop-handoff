@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — Preview
+
+- Added native sidebar sections for verified handoffs and short, redacted titles for new parts.
+- Added archive, group and keep modes. Existing boolean archive settings retain their original behavior.
+- Added grouping receipts and conflict checks to protect manual moves and title edits.
+
 ## 0.1.0 — Preview
 
 - Added reviewable English and Chinese presets, explicit opt-in for automated actions and validated settings.

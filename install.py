@@ -49,7 +49,7 @@ HOOKS = HOME / "hooks.json"
 CONFIG = HOME / "config.toml"
 MANIFEST = TARGET / "installation.json"
 NAMES = {"UserPromptSubmit": "userPromptSubmit", "PostToolUse": "postToolUse", "Stop": "stop"}
-FILES = ("settings.py", "handoff.py", "open.js", "archive.js", "install.py", "README.md")
+FILES = ("group.py", "settings.py", "handoff.py", "open.js", "archive.js", "install.py", "README.md")
 COMMAND = shlex.join([sys.executable, "-IS", str(TARGET / "handoff.py"), "hook"])
 
 
@@ -190,7 +190,8 @@ def read_meta():
     meta = json.loads(raw)
     require(meta["command"] == COMMAND, "Use the same Python executable as the original installation")
     names = set(meta["programs"])
-    require(names in (set(FILES), set(FILES) - {"settings.py"}, set(FILES) - {"settings.py", "archive.js"}),
+    old = set(FILES) - {"group.py"}
+    require(names in (set(FILES), old, old - {"settings.py"}, old - {"settings.py", "archive.js"}),
             "Unknown installation format")
     for name, digest in meta["programs"].items():
         require(fingerprint(blob(TARGET / name)) == digest, "Installed file changed: " + name)
@@ -361,7 +362,7 @@ def install(settings_raw):
             rows = matching(COMMAND, False, names)
             updated = trust_only(config, rows)
             put(CONFIG, config, updated)
-            meta = dict(version=VERSION, command=COMMAND, backup=str(backup), settings_sha256=fingerprint(settings_raw),
+            meta = dict(version=VERSION, codex_bin=BIN, command=COMMAND, backup=str(backup), settings_sha256=fingerprint(settings_raw),
                         original={n:fingerprint(d) for n,d in original.items()},
                         installed={p.name:fingerprint(blob(p)) for p in (CONFIG, HOOKS)},
                         programs={n:fingerprint(d) for n,d in contents.items()},
@@ -426,7 +427,8 @@ def update(remove, settings_raw):
         names = events(SETTINGS["parse"](selected))
         programs = {n: blob(program(n)) for n in FILES}
         require(all(programs.values()), "Incomplete release")
-        if (programs == old and selected == old_settings and names == prior_names and meta.get("version") == VERSION):
+        if (programs == old and selected == old_settings and names == prior_names
+                and meta.get("version") == VERSION and meta.get("codex_bin") == BIN):
             return verify()
         archived_meta = dict(meta, settings_sha256=fingerprint(old_settings))
         saved = snapshot("upgrade-", {**old, "installation.json":json.dumps(archived_meta, indent=2).encode(),
@@ -449,7 +451,7 @@ def update(remove, settings_raw):
                 put(CONFIG, conf, trust_only(new_conf, [r for r in rows if r["key"] not in owned]))
             else:
                 require(blob(CONFIG) == conf and blob(HOOKS) == hooks, "Configuration changed")
-            meta.update(version=VERSION, upgraded=True, events=names, settings_sha256=fingerprint(selected),
+            meta.update(version=VERSION, codex_bin=BIN, upgraded=True, events=names, settings_sha256=fingerprint(selected),
                         programs={n:fingerprint(d) for n,d in programs.items()},
                         previous={r["key"]: previous[r["key"]] for r in rows},
                         trust={r["key"]:r["currentHash"] for r in rows})

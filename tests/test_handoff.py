@@ -27,7 +27,7 @@ class Handoff(unittest.TestCase):
         settings = (REPO / "examples/auto.zh-CN.toml").read_text()
         settings = settings.replace('[cleanup]\nenabled = false', '[cleanup]\nenabled = true')
         (self.base / "config.toml").write_text(settings.replace('persistent_effort = "stop"', 'persistent_effort = "ultra"'))
-        for f in ("handoff.py", "open.js", "archive.js", "settings.py"):
+        for f in ("handoff.py", "open.js", "archive.js", "settings.py", "group.py"):
             shutil.copy(SRC / f, self.base / f)
         spec = importlib.util.spec_from_file_location("handoff", self.base / "handoff.py")
         h = importlib.util.module_from_spec(spec)
