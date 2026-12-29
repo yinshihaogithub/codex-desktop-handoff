@@ -1,7 +1,7 @@
 // 仅在 receive 成功之后，由接手会话运行。不会按标题或侧栏顺序猜测来源。
 const oldId = "__SOURCE__";
 const localHandoff = __COMMAND__;
-const auth = await tools.exec_command({cmd:localHandoff+" archive-check "+oldId});
+const auth = await runHandoff({cmd:localHandoff+" archive-check "+oldId});
 if (auth.exit_code!==0) throw Error("Archive not authorized / 无本次归档许可，保留旧会话");
 const ref = JSON.parse(auth.output);
 if (!oldId || ref.old!==oldId || !ref.child || ref.child===oldId || !ref.turn)
@@ -29,7 +29,7 @@ try {
   }
   if (["done","recheck"].includes(state) && typeof tools.mcp__codex_app__set_thread_archived==="function") {
     // 等待期间可能暂停、变更交接文件或收到新消息。提交前同时复查本地状态和旧会话。
-    const check=await tools.exec_command({cmd:localHandoff+" archive-recheck "+oldId});
+    const check=await runHandoff({cmd:localHandoff+" archive-recheck "+oldId});
     if (check.exit_code!==0) throw Error("Handoff changed / 交接条件已变化");
     const now=JSON.parse(check.output);
     if (now.old!==oldId || now.child!==ref.child || now.turn!==ref.turn || await inspect()!=="done")
@@ -46,7 +46,7 @@ try {
 } catch { /* 保持跳过或未确认状态，禁止重复归档或改用其他目标。 */ }
 let recorded=false;
 try {
-  const saved=await tools.exec_command({cmd:localHandoff+" archive-result "+oldId+" "+outcome});
+  const saved=await runHandoff({cmd:localHandoff+" archive-result "+oldId+" "+outcome});
   recorded=saved.exit_code===0;
 } catch { /* 即使回执写入失败，也向接手方返回实际归档结果。 */ }
 text({previousThread:oldId,archive:outcome,recorded});

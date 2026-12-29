@@ -5,7 +5,8 @@ flowchart LR
   A[Desktop hook] --> B[Usage and forecast]
   B --> C[Checkpoint hint]
   B --> D[requested]
-  D -->|stage| E[ready]
+  D -->|stage| S[Local document intent]
+  S -->|verify digest| E[ready]
   E -->|claim-v3| F[claimed / prepared]
   F -->|release before dispatch| E
   F -->|persist before desktop call| U[unknown]
@@ -42,14 +43,22 @@ The source keeps `phase = claimed` until receipt. The `delivery` field distingui
 
 ## Module boundaries / 模块职责
 
-`handoff.py` assembles the CLI. `settings.py`, `migration.py` and `state.py` define options, compatibility and private storage. `usage.py`, `forecast.py` and `hooks.py` process events. `checkpoint.py`, `transfer.py`, `recovery.py` and `cleanup.py` handle documents, delivery, observed failures and retention. `group.py` and `projects.py` use the local app-server for sections and projects respectively. `diagnostics.py` and `messages.py` format local reports. The four JS templates run only in the desktop tool environment.
+`handoff.py` assembles the CLI. `settings.py`, `migration.py` and `state.py` define options, compatibility and private storage. `usage.py`, `forecast.py` and `hooks.py` process events. `checkpoint.py`, `transfer.py`, `recovery.py` and `cleanup.py` handle documents, delivery, observed failures and retention. `group.py` and `projects.py` use the local app-server for sections and projects respectively. `diagnostics.py` and `messages.py` format local reports. The four JS templates run only in the desktop tool environment. Scripts invoking the local helper share the bounded process collector in `process.js`.
 
 分组操作使用独立文件锁，写操作前登记意图，完成后保存分组编号或核验结果。所有本地写入重新核对接力双方。分组调用和本地回执无法组成同一个原子操作。缺少可靠证据时，修复命令保留现场。
 
 ## Project evidence / 项目核验
 
-The source writes three dedicated recap lines alongside the pending request. Claim validates them again and puts them above the receipt instruction. Dispatch removes the temporary recap field. The recipient still verifies the ticket, thread and document before reading the internal summary.
+The source writes three dedicated recap lines alongside the pending request. Claim validates them again and puts them above the receipt instruction. Dispatch moves the three lines into the sent record. The history export follows verified parent links and shows that copy. The recipient still verifies the ticket, thread and document before reading the internal summary.
 
 项目写入和会话分区共用互斥锁。每个项目写请求先记录意图，再读回项目编号和原有工作目录。历史补齐会检查中间各段的未完成操作，不能靠重新扫描整条链重复发出结果未知的请求。建项目和分配各段是独立操作，中断可能留下空项目或部分成员。工具不会自动回滚外部修改。
 
 Local app-server IDs and desktop project IDs can use different formats. Each check compares IDs within one interface. Desktop recovery checks membership using the recent and pinned lists because an individual thread read may omit that field. After receipt, the desktop script compares both chats with the project list and grouping preference. Visual confirmation remains a separate step.
+
+## Interruption boundaries / 中断边界
+
+The stage operation saves a request ID, both document digests, topic and recap before replacing the private file. A matching file can finish the local commit without issuing creation. An interrupted receipt records the verified waiting recipient before updating both thread records. After receipt, only that recipient can use `read-previous`. A reopened source keeps the old verified edge, digest and versioned file. Neither readback nor history replays a desktop operation.
+
+领取、发送各自先在锁内读取快照，再释放锁核对项目和活动日志，回锁后检查快照、配置和暂停状态。子代理最新活跃分段失踪时，较旧的终态不能解除等待。活动检查和桌面调用之间仍存在时间差，新的并发操作可能在检查结束后到达。
+
+After an uncertain project write, `project-confirm` confines its reads to the original member list. It checks each live project assignment and working directory twice, then writes local receipts from the last member back to the source, retaining the original journal. A verified historical edge is eligible only for that confirmation. Normal bulk moves still reject branches.

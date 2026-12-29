@@ -4,7 +4,7 @@
 
 A local macOS helper for long Codex Desktop tasks. It counts distinct responses across the main thread and its agents, tracks recent context usage and asks the assistant to save short checkpoints. With explicit opt-in it can request a fresh conversation, resume from a summary and assign related chats to one local project, manage a section or archive the previous chat after verification.
 
-**0.4.0 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
+**0.5.0 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
 
 New transfers start with a link to the previous chat and three short lines covering completed work, actual checks and the next step. The assistant writes these separately. The full five-section handoff stays in private storage until the recipient verifies it. Older requests retain the instruction to recap after receipt.
 
@@ -75,7 +75,12 @@ Use the full thread ID from a private local session. The tree follows both ordin
 python3 -IS "$helper" chain THREAD_UUID
 python3 -IS "$helper" chain THREAD_UUID --json
 (umask 077 && python3 -IS "$helper" dashboard THREAD_UUID > handoff-usage.html)
+(umask 077 && set -C && python3 -IS "$helper" history THREAD_UUID > handoff-history.html)
 ```
+
+The optional `history` export adds chat links, the three saved recap lines and local project receipts. `dashboard` and `chain` omit those lines. The history file contains private data. Save it in a new file outside the checkout.
+
+If a receipt succeeded but its output was lost, the original recipient can run `read-previous` to fetch the verified document. For an interrupted summary write or uncertain project assignment, follow the [recovery steps](docs/troubleshooting.md) for `resume-stage` or `project-confirm`. These commands never create a chat or move a member.
 
 If creation stops, run `diagnose` first. Only an unsent attempt can be released. An unknown result must be verified against the existing recipient. Never reissue the create request. See [recovery and grouping repair](docs/troubleshooting.md) for the exact steps.
 

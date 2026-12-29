@@ -8,6 +8,18 @@ from pathlib import Path
 from state import ROLLOUT, Refuse, check, sid
 
 
+class Segments(list):
+    """日志和缺失的索引证据一同传递，防止下一步把缺失当作结束。"""
+
+    def __init__(self, files, index):
+        super().__init__(files)
+        found = {(thread, parent): set() for thread, parent, _ in self}
+        for thread, parent, path in self:
+            found[thread, parent].add(path)
+        self.missing = {thread for (thread, parent), path in index.items()
+                        if (thread, parent) not in found or path and path not in found[thread, parent]}
+
+
 class Usage:
     def count_record(self, rec, s, key):
         typ = rec.get("type")
@@ -23,10 +35,12 @@ class Usage:
                           "web_search_call", "image_generation_call", "computer_call"):
                 # 不计算对应的输出、推理片段及 event_msg 的重复镜像。
                 call = p.get("call_id") or p.get("id")
+                if call:
+                    call = hashlib.sha256(str(call).encode()).hexdigest()
                 if not call or call not in s["recent"]:
                     s["calls"] += 1
                     if call:
-                        s["recent"] = (s["recent"] + [str(call)[:128]])[-100:]
+                        s["recent"] = (s["recent"] + [call])[-100:]
         elif typ == "token_usage_record" and p.get("thread_id", key) == key:
             usage = p.get("usage") or {}
         elif typ == "event_msg" and kind == "token_count":
@@ -111,7 +125,7 @@ class Usage:
             t, parent, path = item
             return index.get((t, parent)) == path, ROLLOUT.fullmatch(path.name)["stamp"] or "", path.name
 
-        return sorted(files, key=priority, reverse=True)
+        return Segments(sorted(files, key=priority, reverse=True), index)
 
     def session_files(self, key):
         """保留原有查询接口，每个线程只返回首选路径。统计时使用全部分段。"""
@@ -120,7 +134,7 @@ class Usage:
             current.setdefault(thread, path)
         return current
 
-    def track_usage(self, rec, meter, root, thread):
+    def track_usage(self, rec, meter, root, thread, cursor):
         if rec.get("type") != "token_usage_record":
             return
         p = rec.get("payload") or {}
@@ -132,58 +146,119 @@ class Usage:
         digest_id = hashlib.sha256(response.encode()).hexdigest()
         if thread == root or digest_id not in meter["ids"]:
             meter["ids"][digest_id] = thread == root
+        cursor["coverage"][digest_id] = True
+        cursor["at_id"] = max(cursor["messages"], cursor["calls"])
+
+    def update_estimate(self, meter, path, cursor):
+        """同一响应可同时有消息和工具调用。只用本段去重后的编号判断是否已补齐。"""
+        slot = hashlib.sha256(path.name.encode()).hexdigest()
+        estimates = meter.setdefault("estimates", {})
+        known = len(cursor["coverage"])
+        messages, calls = cursor["messages"], cursor["calls"]
+        # 正常日志的最后一次调用可能先于编号到达。单次延迟不使已有精确采样反复失效。
+        lag = int(known > 0 and max(messages, calls) > cursor["at_id"])
+        if max(messages, calls) > known + lag:
+            estimates[slot] = messages + calls
+        else:
+            estimates.pop(slot, None)
 
     def scan_related(self, key, meter, files, active, main):
         """其他分段只补充响应编号，不能覆盖当前主日志的上下文、工作目录或思考强度。"""
         cursors = meter.setdefault("segments", {})
         # 父边 open 也可能代表已结束的子代理。按首选分段中最后的任务事件判断。
         # 旧游标没有生命周期信息，首次回读一次，不丢弃已去重的响应。
-        activity = {}
+        activity, latest = {}, {}
+        seen_slots = set()
+        uncertain = set(getattr(files, "missing", ()))
+        previous = set(meter.get("running_threads", ()))
+        prior_slots = meter.get("running_segments", {})
+        unresolved = set(meter.get("unresolved_segments", ()))
+        pending = set()
+        if meter.get("active_children") and "running_threads" not in meter:
+            # 升级时旧版只保存了活跃总数。仍在运行的旧分段若消失，不能当作已结束。
+            unresolved.update(slot for slot, cursor in cursors.items() if cursor.get("running"))
         for thread, parent, path in files:
             if path == active:
                 continue
+            slot = hashlib.sha256(path.name.encode()).hexdigest()
             try:
                 with self.open_rollout(path, archived=True) as (f, m):
                     if (m["id"] != thread or m.get("session_id", thread) != key
                             or m.get("parent_thread_id") != parent):
+                        meter["incomplete"] = True
                         continue
                     if thread == key and (m["thread_source"] != main["thread_source"]
                                           or m.get("cwd") != main["cwd"]):
                         continue
                     st = os.fstat(f.fileno())
                     identity = [st.st_dev, st.st_ino]
-                    slot = hashlib.sha256(path.name.encode()).hexdigest()
                     cursor = cursors.get(slot, {})
-                    if (cursor.get("file") == identity and "running" in cursor
+                    if (cursor.get("file") == identity and "running" in cursor and "coverage" in cursor
                             and f.tell() <= cursor["offset"] <= st.st_size):
                         f.seek(cursor["offset"])
                     else:
-                        cursor = cursors[slot] = dict(file=identity, offset=f.tell(), running=None)
+                        cursor = cursors[slot] = dict(file=identity, offset=f.tell(), running=None,
+                                                     coverage={}, messages=0, calls=0, recent=[])
                     while line := f.readline():
                         if not line.endswith(b"\n"):
+                            meter["incomplete"] = True
                             break
-                        if b'"token_usage_record"' in line or (thread != key and b'"event_msg"' in line):
+                        if (b'"token_usage_record"' in line or b'"response_item"' in line
+                                or (thread != key and b'"event_msg"' in line)):
                             rec = json.loads(line)
-                            if rec.get("type") == "event_msg":
+                            if rec.get("type") == "event_msg" and thread != key:
                                 kind = (rec.get("payload") or {}).get("type")
                                 if kind in ("task_started", "task_complete", "turn_aborted"):
                                     cursor["running"] = kind == "task_started"
+                            elif rec.get("type") == "response_item":
+                                self.count_record(rec, cursor, thread)
                             else:
-                                self.track_usage(rec, meter, key, thread)
+                                self.track_usage(rec, meter, key, thread, cursor)
                         cursor["offset"] = f.tell()
-                    if thread != key and path.is_relative_to(self.HOME / "sessions"):
-                        activity.setdefault(thread, cursor["running"] is True)
+                    self.update_estimate(meter, path, cursor)
+                    if os.fstat(f.fileno()).st_size != cursor["offset"]:
+                        meter["incomplete"] = True
+                        if thread != key:
+                            pending.add(slot)
+                    if thread != key:
+                        seen_slots.add(slot)
+                        if path.is_relative_to(self.HOME / "sessions") and activity.get(thread) is None:
+                            if (thread not in activity and cursor["running"] is None and not cursor["coverage"]
+                                    and not cursor["messages"] and not cursor["calls"]):
+                                # 刚建好文件还未写入首个生命周期事件，不能视为空闲。
+                                pending.add(slot)
+                            activity[thread] = cursor["running"]
+                            latest[thread] = slot
             except (Refuse, KeyError, ValueError, TypeError, OSError, AttributeError):
                 meter["incomplete"] = True
-        meter["active_children"] = sum(activity.values())
+                if thread != key:
+                    pending.add(slot)
+        # 旧分段的终态或归档不能证明消失的活跃分段也已结束。
+        running = {thread for thread, value in activity.items() if value}
+        lost = {thread for thread in previous
+                if (thread in prior_slots and prior_slots[thread] not in seen_slots)
+                or (thread not in prior_slots and thread not in activity)
+                or (thread in activity and activity[thread] is None)}
+        unresolved.difference_update(seen_slots)
+        unresolved.update(pending)
+        if lost or uncertain or unresolved:
+            meter["incomplete"] = True
+        meter["unresolved_segments"] = sorted(unresolved)
+        meter["running_segments"] = {t: prior_slots[t] for t in lost if t in prior_slots}
+        meter["running_segments"].update({t: latest[t] for t in running})
+        meter["running_threads"] = sorted(running | lost)
+        meter["active_children"] = len(meter["running_threads"])
 
     def totals(self, state):
-        ids = state.get("meter", {}).get("ids", {})
-        if ids:
-            main = sum(ids.values())
-            return len(ids), main, len(ids) - main
+        meter = state.get("meter", {})
+        ids = meter.get("ids", {})
         stats = state.get("stats", {})
-        return stats.get("messages", 0) + stats.get("calls", 0), None, None
+        estimate = meter.get("estimate", stats.get("messages", 0) + stats.get("calls", 0) if not ids else 0)
+        # 编号可能与工具记录重叠，严禁简单相加。覆盖不全时保留估算标识并停止速率预测。
+        if estimate or not ids:
+            return max(estimate, len(ids)), None, None
+        main = sum(ids.values())
+        return len(ids), main, len(ids) - main
 
     def refresh_status(self, key, state, files=None):
         # 查询旧会话时在内存中重建，不改写用户的计数、交接或归档记录。
@@ -249,9 +324,9 @@ class Usage:
             s = state.get("stats", {})
             meter = state["meter"]
             meter.pop("incomplete", None)
-            if "life" not in s or s.get("file") != identity or not f.tell() <= s.get("offset", 0) <= st.st_size:
+            if "coverage" not in s or "life" not in s or s.get("file") != identity or not f.tell() <= s.get("offset", 0) <= st.st_size:
                 state.pop("effort", None)
-                s = dict(file=identity, offset=f.tell(), messages=0, calls=0, tokens=0, recent=[], life=[None, None])
+                s = dict(file=identity, offset=f.tell(), messages=0, calls=0, tokens=0, recent=[], life=[None, None], coverage={})
             f.seek(s["offset"])
             while line := f.readline():
                 if not line.endswith(b"\n"):
@@ -270,13 +345,17 @@ class Usage:
                     if p.get("thread_id", default) != key or p.get("session_id", default) != key:
                         s["offset"] = f.tell()
                         continue
-                    self.track_usage(rec, meter, key, key)
+                    self.track_usage(rec, meter, key, key, s)
                 self.lifecycle(rec, s)
                 self.count_record(rec, s, key)
                 s["offset"] = f.tell()
             if files is None:
                 files = self.session_segments(key, state["cwd"])
             self.scan_related(key, meter, files, path, m)
+            if f.tell() != s["offset"] or os.fstat(f.fileno()).st_size != s["offset"]:
+                meter["incomplete"] = True
+            self.update_estimate(meter, path, s)
+            meter["estimate"] = sum(meter["estimates"].values())
             state.pop("snapshot_stale", None)
             state["stats"] = s
             return s

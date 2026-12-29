@@ -82,6 +82,11 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
 
     def followup(self, state, ready=False):
         prefix = self.footer(state) + "\n"
+        if not ready and state.get("stage_operation"):
+            resume = f"{self.command()} resume-stage {state['request_id']}"
+            return prefix + (f"Staging interrupted. Check the original document. To finish a complete local write use {resume}. "
+                             "Stop on mismatch. Never repeat creation." if self.EN else
+                             f"摘要提交中断，先核对原文。已完整落盘时运行 {resume} 补齐本地记录。内容不符立即停止，勿重复创建。")
         if self.EN:
             instruction = ("Summary ready. Do not rewrite. Use show-open if needed. Run once only before a creation attempt."
                            if ready else "Summary pending. Stop new work, collect agents and run stage with the three recap lines and five sections.")
@@ -101,12 +106,14 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
         child = state.get("child") if state["phase"] == "received" else state.get("recovered_by")
         check(child and self.load(child).get("parent") == key, "交接关系不完整")
         edge = {k: state[k] for k in ("phase", "child", "recovered_by", "expected_child", "history_mode", "topic",
-                                     "group_result", "archive", "before", "received_at", "requested_turn")
+                                     "group_result", "archive", "before", "received_at", "requested_turn", "storage", "sent_recap")
                 if k in state}
         keep = ("parent", "root", "cwd", "meter", "stats", "segment", "section_id", "generated_title",
                 "group_receipt", "project_result", "project_operation", "project_pending",
-                "project_source_pending", "events", "post_seen", "pre_seen", "pre_recognized", "pre_denied")
+                "project_source_pending", "project_history", "events", "post_seen", "pre_seen", "pre_recognized", "pre_denied")
         resumed = {k: state[k] for k in keep if k in state}
+        if state.get("project_pending"):
+            resumed["project_pending_child"] = sid(state.get("project_pending_child", child))
         resumed["branches"] = [*state.get("branches", []), edge]
         resumed["resumed"] = True
         return resumed
@@ -234,6 +241,7 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
                 if not pending:
                     state.pop("pending_intent", None)
                     state.pop("visible_recap", None)
+                    state.pop("stage_operation", None)
                     state.update(request_id=secrets.token_hex(12), recap_required=True, phase="requested", requested_turn=turn, prompted=False, blocked=False,
                                  storage="private-v1", history_mode=self.OPTIONS["history_mode"], trigger_reason=reason,
                                  trigger_limit=limit, reminders=0, ready_notified=False,
@@ -268,7 +276,8 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
                                  "additionalContext": self.followup(state, ready)}}
                 elif name == "Stop" and not event.get("stop_hook_active") and not state["blocked"]:
                     state["blocked"] = True
-                    reason = self.followup(state, True) if state["phase"] == "ready" else self.request(state)
+                    ready = state["phase"] == "ready"
+                    reason = self.followup(state, ready) if ready or state.get("stage_operation") else self.request(state)
                     value = {"decision": "block", "reason": reason}
             state["last_event"] = name
             state["events"] = state.get("events", 0) + 1

@@ -193,8 +193,10 @@ def read_meta():
     names = set(meta["programs"])
     previous_files = set(FILES) - set(SETTINGS["MODULES"])
     version_three = previous_files | set(SETTINGS["V3_MODULES"])
+    version_four = previous_files | set(SETTINGS["V4_MODULES"])
     old = previous_files - {"group.py"}
-    require(names in (set(FILES), version_three, previous_files, old, old - {"settings.py"}, old - {"settings.py", "archive.js"}),
+    require(names in (set(FILES), version_four, version_three, previous_files, old,
+                      old - {"settings.py"}, old - {"settings.py", "archive.js"}),
             "Unknown installation format / 安装清单格式未知")
     for name, digest in meta["programs"].items():
         require(fingerprint(blob(TARGET / name)) == digest, "Installed file changed / 已安装文件有变化 " + name)
@@ -391,10 +393,11 @@ def preflight(selected, *, remove=False):
         require(selected is not None, "First migration requires --config FILE / 首次迁移请提供配置文件")
         mode = SETTINGS["parse"](selected)["handoff"]["history_mode"]
     counts = MIGRATION["inspect_records"](folder, mode, blob)
-    blocked = counts["recovering"] or (remove and sum(counts[k] for k in ("unknown", "created", "bound")))
+    blocked = counts["recovering"] or (remove and sum(counts[k] for k in ("unknown", "created", "bound", "project_inflight")))
     return dict(schema_version=MIGRATION["SCHEMA_VERSION"], states=counts, blocked=bool(blocked),
-                action="Review pending tasks in their source chats / 在原会话重新确认待办"
-                if counts["review_required"] else None)
+                action="Inspect project-confirm before removal / 卸载前请用 project-confirm 核对项目写入"
+                if counts["project_inflight"] else "Review pending tasks in their source chats / 在原会话重新确认待办"
+                if counts["review_required"] or counts["stage_pending"] or counts["project_pending"] else None)
 
 
 def update(remove, settings_raw):
@@ -406,8 +409,14 @@ def update(remove, settings_raw):
     state.mkdir(mode=0o700, exist_ok=True)
     require(state.resolve() == state and state.stat().st_uid == os.getuid() and not state.stat().st_mode & 0o077,
             "Invalid state directory / 状态目录无效")
-    require(not (state / ".lock").is_symlink(), "Unsafe lock / 状态锁不安全")
-    with (state / ".lock").open("a+b") as lock:
+    gate = state / ".group-lock"
+    require(not gate.is_symlink() and not (state / ".lock").is_symlink(), "Unsafe lock / 状态锁不安全")
+    with gate.open("a+b") as guard, (state / ".lock").open("a+b") as lock:
+        # 与项目和分区写入保持相同锁顺序，禁止一半使用旧版本、一半使用新版本。
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Project or section busy / 正在核对项目或分区，请稍后再试") from None
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         require(blob(MANIFEST) == meta_raw, "Installation changed / 安装记录有变化")
         old = {n:blob(TARGET / n) for n in meta["programs"]}
@@ -415,7 +424,7 @@ def update(remove, settings_raw):
         old_settings = blob(TARGET / "config.toml")
         selected = settings_raw if settings_raw is not None else old_settings
         plan = preflight(selected, remove=remove)
-        require(not plan["blocked"], "Pending recovery or delivery / 请先核实接管或创建结果")
+        require(not plan["blocked"], "Pending recovery, delivery or project write / 请先核实接管、创建或项目写入结果")
         conf, hooks = blob(CONFIG), blob(HOOKS)
         prior_names = meta.get("events", NAMES)
         rows = matching(COMMAND, True, prior_names)

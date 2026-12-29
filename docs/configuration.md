@@ -55,7 +55,15 @@ NEXT | 核对桌面显示
 
 ```
 
-新申请缺少任一行会停止写入。只用文字、数字、空格和简单标点。请写真实进度，未测试时明确写明。检查点仍然只需要五节正文。
+新申请缺少任一行会停止写入。格式检查会指出需要修改的字段，不回显正文。只用文字、数字、空格和简单标点。请写真实进度，未测试时明确写明。检查点仍然只需要五节正文。
+
+## Counting and local records / 计数与本地记录
+
+Response IDs are deduplicated across the session. A segment with insufficient IDs keeps a separate estimate from its assistant messages and tool calls. The displayed count takes the larger of the estimated total and distinct IDs to avoid adding overlapping evidence twice. It can differ from actual model calls. The forecast waits for complete, identified samples. A single trailing action on an identified log can precede its usage record.
+
+没有足够响应编号时显示估算。编号补齐后重新采样。子代理日志丢失、尾行不完整或索引和日志不一致时，先排查活动状态。不要用估算推断子代理已经结束。显示的响应次数无法用于计费结算。
+
+`history` uses the retained three lines for each verified receipt. No new configuration keys are needed. See [privacy and retention](privacy.md) before exporting. `project-confirm` without a project ID can preview a pending operation while paused. Recording the confirmation requires an enabled, unpaused project configuration with automatic creation enabled.
 
 ## Project limits / 项目阈值
 
@@ -74,4 +82,4 @@ max_context_tokens = 140000
 
 An unversioned preset retains its options and uses 30 seconds when the old timeout field is absent. Legacy boolean archive settings are normalized on read. New versioned presets require the timeout. Unsupported config and state versions stop upgrade. `preflight` reports counts without writing thread records. State schema 1 is persisted on the next normal write. Unverifiable pending requests require a new review and summary. A mode change also invalidates the staged request.
 
-预检只读取记录，不会替用户执行旧任务。标为 `review_required` 的申请失去旧创建权。回到原会话后，按最新用户意图决定是否继续。跨版本升级保留已领取记录的创建风险，无法核实发送结果时禁止另建。正在执行的异常接管会阻止升级，尚未确认的创建或绑定会阻止卸载。
+预检只读取记录，不会替用户执行旧任务。标为 `review_required` 的申请失去旧创建权。回到原会话后，按最新用户意图决定是否继续。跨版本升级保留已领取记录的创建风险，无法核实发送结果时禁止另建。正在执行的异常接管会阻止升级，尚未确认的创建、绑定或结果不明的项目写入会阻止卸载。预检分别统计摘要中断、待确认项目和已发出但未核实的项目操作。项目或分区操作进行期间暂缓升级和卸载。

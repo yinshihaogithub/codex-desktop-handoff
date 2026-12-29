@@ -43,7 +43,7 @@ def migrate(record, mode):
 def inspect_records(folder, mode, read):
     """仅报告数量，不向安装器输出会话编号、路径或摘要。"""
     counts = Counter(records=0, legacy=0, review_required=0, recovering=0,
-                     prepared=0, unknown=0, created=0, bound=0)
+                     prepared=0, unknown=0, created=0, bound=0, project_inflight=0, project_pending=0, stage_pending=0)
     for path in folder.glob("*.json"):
         if not re.fullmatch("[0-9a-f-]{36}", path.stem):
             continue
@@ -53,6 +53,9 @@ def inspect_records(folder, mode, read):
         state = migrate(raw, mode)
         counts["records"] += 1
         counts["legacy"] += int(not raw.get("schema_version"))
+        counts["project_inflight"] += int(bool(state.get("project_operation", {}).get("inflight")))
+        counts["project_pending"] += int(bool(state.get("project_pending") or state.get("project_operation")))
+        counts["stage_pending"] += int(bool(state.get("stage_operation")))
         phase = state.get("phase")
         if phase in ("review_required", "recovering"):
             counts[phase] += 1

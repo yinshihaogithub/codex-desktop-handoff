@@ -4,7 +4,7 @@
 
 在 Mac 上运行长任务时，这个工具会合并统计主会话和子代理的响应次数，跟踪上下文用量，提醒助手保存检查点。打开自动接力后，助手会在达到阈值时整理摘要，向桌面端申请新会话。新会话核实身份后接手，可按配置加入同一项目、记录会话分区、保留原位置或归档上一段。
 
-**v0.4.0 公开测试版。** 非官方项目。需要 macOS、本地 Codex 桌面端和 Python 3.11 以上版本，无需安装 pip 包。触发交接仍需要模型执行指令，计数可能超过阈值。
+**v0.5.0 公开测试版。** 非官方项目。需要 macOS、本地 Codex 桌面端和 Python 3.11 以上版本，无需安装 pip 包。触发交接仍需要模型执行指令，计数可能超过阈值。
 
 ## 新会话开头会看到什么
 
@@ -79,7 +79,12 @@ python3 -IS "$helper" diagnose
 python3 -IS "$helper" chain THREAD_UUID
 python3 -IS "$helper" chain THREAD_UUID --json
 (umask 077 && python3 -IS "$helper" dashboard THREAD_UUID > handoff-usage.html)
+(umask 077 && set -C && python3 -IS "$helper" history THREAD_UUID > handoff-history.html)
 ```
+
+想回看每次交接的内容，用 `history` 生成接力历史。每段可以打开对应会话，查看接手时收到的三行总结和本地项目回执。旧记录缺少总结会直接标明。`dashboard` 和 `chain` 只展示用量或关系。历史文件含私有信息，请另存到仓库外的新文件中。
+
+接手已登记但没收到完整输出时，让原接手会话执行 `read-previous` 取回原文。摘要提交中断或项目归属待核实时，先看[恢复步骤](docs/troubleshooting.md)中的 `resume-stage` 和 `project-confirm`。三个命令都不会创建或移动会话。
 
 交接中断先看 `diagnose`。只有能证明尚未发出的申请才可释放。结果不明时先核实已有接手方，禁止重复创建。分组失败可先预览缺失步骤，详见[诊断和修复](docs/troubleshooting.md)。[配置说明](docs/configuration.md)介绍了按项目设置阈值和调整默认 30 秒绑定等待的方法。
 

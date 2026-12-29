@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — Preview
+
+- Add a private offline `history` view with chat links, saved recap lines and project receipt status. Older transfers without recap lines stay blank.
+- Recover an interrupted local summary commit with `resume-stage`. Allow only the verified recipient to retrieve the original document with `read-previous`, including after a branch.
+- Check recent activity at claim and dispatch. Protect against missing or partial agent logs, interrupted turns and settings changes. Handle delayed response IDs, mixed estimates and long tool IDs.
+- Add `project-confirm` for manually verified assignments. Preserve uncertain requests, guard upgrade and uninstall, and keep slow project queries outside the shared state lock.
+- Bound desktop list refreshes and same-process output collection. Check the original item across pages in the same turn during late verification. Reject conflicting project evidence.
+- Identify invalid recap fields without echoing private text. Accept ordinary hyphenated terms such as task-runner.
+
 ## 0.4.0 — Preview
 
 - Put a separately written, validated three-line recap and a previous-chat link at the top of new handoff messages. Keep older requests compatible.

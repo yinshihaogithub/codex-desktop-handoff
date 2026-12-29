@@ -7,8 +7,9 @@ const sourceHandoff = "__SOURCE__";
 const helperHandoff = __COMMAND__;
 const quoteHandoff = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const recentHandoff = parseHandoff(await tools.mcp__codex_app__list_threads({mode:"recent",limit:50}));
-const originHandoff = [...recentHandoff.threads,...recentHandoff.pinnedThreads].find(t=>t.id===sourceHandoff);
-if (!originHandoff || originHandoff.hostId!=="local") throw Error("Cannot verify local source / 无法确认原桌面线程");
+const originals = [...recentHandoff.threads,...recentHandoff.pinnedThreads].filter(t=>t.id===sourceHandoff && t.hostId==="local");
+const originHandoff = originals[0];
+if (!originHandoff || originals.some(t=>["projectId","cwd","model","reasoningEffort"].some(k=>t[k]!==originHandoff[k]))) throw Error("Cannot verify local source / 无法确认原桌面线程");
 if (originHandoff.projectId!==null && !(typeof originHandoff.projectId==="string" && originHandoff.projectId))
   throw Error("Unknown project / 无法确认项目归属，停止创建");
 const managedRoot = __MANAGED_ROOT__;
@@ -35,7 +36,7 @@ const convertHandoff = __CONVERT__;
 if (originalThinking==="persistent" && !convertHandoff) throw Error("Persistent conversion disabled / 未授权转换思考强度");
 if (originalThinking && originalThinking!=="persistent" && !validThinking.includes(originalThinking))
   throw Error("Unsupported effort / 原会话思考强度无法传递，保留交接文件");
-const claimHandoff = await tools.exec_command({cmd:helperHandoff+" claim-v3 "+
+const claimHandoff = await runHandoff({cmd:helperHandoff+" claim-v3 "+
   quoteHandoff(originHandoff.model)+" "+quoteHandoff(originHandoff.cwd)+" __REQUEST__"});
 if (claimHandoff.exit_code!==0) throw Error("Claim refused. Check status. / 无法取得交接，请检查目录、模型及交接状态");
 const jobHandoff = JSON.parse(claimHandoff.output);
@@ -66,13 +67,13 @@ const payloadHandoff = {
 const attemptHandoff = jobHandoff.attempt;
 if (!/^[0-9a-f]{24}$/.test(attemptHandoff)) throw Error("Invalid attempt / 创建申请已失效");
 // 必须收到本次发送凭证已写入的回执。之后发生任何异常都不再创建。
-const dispatchedHandoff = await tools.exec_command({cmd:helperHandoff+" dispatch "+attemptHandoff+" "+thinkingHandoff});
+const dispatchedHandoff = await runHandoff({cmd:helperHandoff+" dispatch "+attemptHandoff+" "+thinkingHandoff});
 if (dispatchedHandoff.exit_code!==0) throw Error("Dispatch blocked / 未发出创建，请核对状态");
 const nextHandoff = parseHandoff(await tools.mcp__codex_app__create_thread(payloadHandoff));
 const childHandoff = nextHandoff.thread?.id ?? nextHandoff.threadId ?? nextHandoff.id;
 if (typeof childHandoff!=="string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(childHandoff)
     || childHandoff===sourceHandoff) throw Error("Unknown creation result. Do not retry. / 创建结果不明，请检查侧栏，不要重复发送");
-const savedHandoff = await tools.exec_command({cmd:helperHandoff+" created "+attemptHandoff+" "+childHandoff});
+const savedHandoff = await runHandoff({cmd:helperHandoff+" created "+attemptHandoff+" "+childHandoff});
 if (savedHandoff.exit_code!==0) throw Error("Cannot record new chat / 已创建但编号记录失败，勿重建。codex://threads/"+childHandoff);
 // 只有桌面端确认了新会话的模型和强度，才允许接手与后续归档。
 let actualHandoff = nextHandoff.thread;
@@ -86,15 +87,25 @@ if (!actualHandoff?.reasoningEffort || !actualHandoff?.model || !actualHandoff?.
 if (actualHandoff?.id!==childHandoff || actualHandoff.hostId!=="local" ||
     actualHandoff.model!==jobHandoff.model || actualHandoff.reasoningEffort!==thinkingHandoff)
   throw Error("Created but model or effort unverified. Do not recreate. / 新会话已创建，但模型或思考强度未核实，保留旧会话。不要重复创建。codex://threads/"+childHandoff);
-// 创建响应可能只包含会话编号。项目会话必须在桌面列表中再次读回归属。
-if (originHandoff.projectId || actualHandoff.projectId!==null) {
+// 仅在桌面列表未刷新时补读。绝不重新申请、发送或移动会话。
+let membershipVerified = false;
+for (const delay of [0,250,750]) {
+  if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
   const recent = parseHandoff(await tools.mcp__codex_app__list_threads({mode:"recent",limit:50}));
   const rows = [...recent.threads,...recent.pinnedThreads];
-  const matches = id => rows.some(t=>t.id===id && t.hostId==="local" && t.projectId===originHandoff.projectId);
-  if (!matches(sourceHandoff) || !matches(childHandoff) ||
-      (actualHandoff.projectId!==undefined && actualHandoff.projectId!==originHandoff.projectId))
-    throw Error("Created but project unverified. Do not recreate. / 已创建但项目归属未核实，禁止重建。codex://threads/"+childHandoff);
+  const entries = id => rows.filter(t=>t.id===id && t.hostId==="local");
+  const source = entries(sourceHandoff), child = entries(childHandoff);
+  const conflict = row => row.projectId!=null && row.projectId!==originHandoff.projectId;
+  if (source.some(conflict) || child.some(conflict) ||
+      (actualHandoff.projectId!==undefined && actualHandoff.projectId!==originHandoff.projectId)) break;
+  if (source.length && child.length &&
+      [...source,...child].every(row=>row.projectId===originHandoff.projectId)) {
+    membershipVerified = true;
+    break;
+  }
 }
-const boundHandoff = await tools.exec_command({cmd:helperHandoff+" bind "+attemptHandoff+" "+childHandoff});
+if (!membershipVerified)
+  throw Error("Created but project unverified. Do not recreate. / 已创建但项目归属未核实，禁止重建。codex://threads/"+childHandoff);
+const boundHandoff = await runHandoff({cmd:helperHandoff+" bind "+attemptHandoff+" "+childHandoff});
 if (boundHandoff.exit_code!==0) throw Error("Binding unconfirmed. Do not recreate. / 已创建但未确认接手编号，保留旧会话，勿重复创建。codex://threads/"+childHandoff);
 text({newThread:childHandoff, thinking:thinkingHandoff, note:noteHandoff, link:"codex://threads/"+childHandoff});

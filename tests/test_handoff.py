@@ -1230,9 +1230,14 @@ class Handoff(unittest.TestCase):
         self.assertEqual(sum(self.h.load(t).get("parent") == self.key for t in targets), 1)
 
     def test_recovery_refuses_active_claim_or_new_user_event(self):
-        self.failing(ready=True)
+        self.add("event_msg", type="task_started", turn_id=self.evt["turn_id"])
+        self.trigger()
+        self.stage(self.body)
         target, _ = self.other_thread()
         self.claim()
+        self.add("event_msg", type="task_complete", turn_id=self.evt["turn_id"], error={"message":"fixture"})
+        with self.assertRaises(self.h.Refuse):
+            self.dispatch()
         self.assertEqual(self.h.report(self.key)["status"], "reserved")
         self.assertNotEqual(self.tool("recover", self.key, key=target, check=False).returncode, 0)
         self.assertEqual(self.h.load(self.key)["phase"], "claimed")

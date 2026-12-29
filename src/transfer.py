@@ -1,4 +1,5 @@
 """从摘要提交、创建和接手到分组及归档回执的状态转换。"""
+import copy
 import fcntl
 import hashlib
 import json
@@ -15,16 +16,18 @@ from state import RISK, Refuse, atomic, check, current, sid
 VISIBLE_RISK = re.compile(
     r"\d{9}|[a-f0-9]{16}|[a-z0-9]{8}-[a-z0-9]{4}-[a-z0-9]{4}-|"
     r"\b(?:bearer|secret|password|cookie|authorization|api[ -]?key)\b|"
-    r"sk-|gh[pousr]-|(?:[a-z0-9-]+\.)+[a-z]{2,}\b|[a-z0-9-]{32}", re.I)
+    r"(?<![a-z0-9])(?:sk-|gh[pousr]-)|(?:[a-z0-9-]+\.)+[a-z]{2,}\b|[a-z0-9-]{32}", re.I)
 
 
 def check_recap(lines):
-    check(isinstance(lines, list) and len(lines) == 3 and all(
-        isinstance(line, str) and 2 <= len(line) <= 100 and line == line.strip()
-        and any(c.isalnum() for c in line)
-        and all(c.isalnum() or c in " -,，。.!！、（）()？?" for c in line)
-        and not RISK.search(line) and not VISIBLE_RISK.search(line) for line in lines),
-        "Use three redacted sentences, 2-100 characters each / 请提供三行脱敏短句，每行 2 至 100 字")
+    check(isinstance(lines, list) and len(lines) == 3, "Expected three lines / 总结必须包含三行")
+    for label, line in zip(("DONE", "CHECKED", "NEXT"), lines):
+        check(isinstance(line, str) and 2 <= len(line) <= 100 and line == line.strip()
+              and any(c.isalnum() for c in line), label + " needs 2–100 characters / 请填入 2 至 100 字的短句")
+        check(all(c.isalnum() or c in " -,，。.!！、（）()？?" for c in line),
+              label + " unsupported character / 含路径、链接或不支持的标点")
+        check(not RISK.search(line) and not VISIBLE_RISK.search(line),
+              label + " needs redaction / 疑似含有私有信息，请重新脱敏")
 
 
 class Transfer:
@@ -74,7 +77,15 @@ class Transfer:
                 # 正在等待 stage 的旧会话没有已生成的文件。切到私有目录，绝不改写项目文件。
                 state.update(storage="private-v1", before=None)
             path = self.document(key, state, create=True)
-            check(self.digest(path) == state["before"], "检测到交接文件已被其他任务改写，停止覆盖")
+            operation = dict(request=state.get("request_id"), before=state["before"],
+                             digest=hashlib.sha256(body).hexdigest(), topic=topic, recap=lines)
+            stored = state.get("stage_operation")
+            current_digest = self.digest(path)
+            if stored:
+                check(stored == operation, "Stage content changed / 提交中断，请核对原申请及内容")
+                if current_digest == stored["digest"]:
+                    return self.finish_stage(key, state, path)
+            check(current_digest == state["before"], "检测到交接文件已被其他任务改写，停止覆盖")
             if state.get("before"):
                 # 重新使用历史会话时，按指纹保留已核实的旧摘要，不覆盖其唯一副本。
                 archive = self.private_folder(path.parent, "summaries", create=True) / (state["before"] + ".md")
@@ -83,18 +94,50 @@ class Transfer:
                 if self.digest(archive) is None:
                     atomic(archive, data)
                 check(self.digest(archive) == state["before"] == self.digest(path), "读取时文件有变化")
+            # 先登记请求和指纹。中断后只允许复核同一份文档，不从已变化的文件推断内容。
+            if not stored:
+                state["stage_operation"] = operation
+                self.store(key, state)
+            check(self.digest(path) == state["before"], "检测到交接文件已被其他任务改写，停止覆盖")
             atomic(path, body)
-            state.update(phase="ready", before=hashlib.sha256(body).hexdigest(),
-                         history_mode=self.OPTIONS["history_mode"], topic=topic, visible_recap=lines)
-            self.store(key, state)
+            return self.finish_stage(key, state, path)
+
+    def finish_stage(self, key, state, path):
+        operation = state["stage_operation"]
+        check(state.get("request_id") == operation["request"] and state["before"] == operation["before"]
+              and state.get("observed_turn") == state.get("requested_turn")
+              and state.get("phase") == "requested", "Expired handoff request")
+        self.read_summary(path, operation["digest"])
+        if state.get("recap_required") or operation["recap"] is not None:
+            check_recap(operation["recap"])
+        if self.OPTIONS["history_mode"] in ("project", "group"):
+            check(valid_topic(operation["topic"]), "Missing group topic")
+        state.update(phase="ready", before=operation["digest"], history_mode=self.OPTIONS["history_mode"],
+                     topic=operation["topic"], visible_recap=operation["recap"])
+        del state["stage_operation"]
+        self.store(key, state)
         return self.open_code(key, state)
+
+    def resume_stage(self, request_id):
+        """只补交已经落盘的本地摘要，不发送创建请求。"""
+        key = current()
+        with self.locked():
+            state = self.load(key)
+            check(self.OPTIONS["enabled"] and self.OPTIONS["auto_create"] and not (self.BASE / "PAUSED").exists()
+                  and state.get("phase") == "requested" and state.get("request_id") == request_id
+                  and state.get("stage_operation"), "No matching staged document / 无匹配的中断提交")
+            return self.finish_stage(key, state, self.document(key, state))
+
+    def desktop_script(self, name):
+        """为需要本地命令的独立脚本附上同一套进程收取逻辑。"""
+        return (self.BASE / "process.js").read_text() + "\n" + (self.BASE / name).read_text()
 
     def open_code(self, key, state):
         managed = self.OPTIONS["history_mode"] == "project" and state.get("project_result", {}).get("status") == "assigned"
         values = {"MANAGED_ROOT": json.dumps(state["root"] if managed else None), "SOURCE": key,
                   "COMMAND": json.dumps(self.command()), "REQUEST": state.get("request_id", "legacy"),
                   "CONVERT": json.dumps(self.OPTIONS["persistent_effort"] == "ultra"), "ENGLISH": json.dumps(self.EN)}
-        return re.sub(r"__([A-Z_]+)__", lambda m: values[m[1]], (self.BASE / "open.js").read_text())
+        return re.sub(r"__([A-Z_]+)__", lambda m: values[m[1]], self.desktop_script("open.js"))
 
     def show_open(self):
         key = current()
@@ -109,13 +152,48 @@ class Transfer:
         """使用明确提供的脱敏标题，不从原始对话提取文本。"""
         return (f"[Part {number}] " if self.EN else f"【第{number}段】") + topic
 
+    def fresh_source(self, key, phase, proof):
+        """锁内取快照，锁外查询项目和日志。调用方提交时必须在锁内再次比对快照。"""
+        with self.locked():
+            saved = self.load(key)
+            check(self.OPTIONS["enabled"] and self.OPTIONS["auto_create"]
+                  and not (self.BASE / "PAUSED").exists(), "Creation disabled or paused / 已暂停或禁用创建")
+            check(saved.get("phase") == phase and
+                  (phase == "ready" and saved.get("request_id", "legacy") == proof or
+                   phase == "claimed" and saved.get("delivery") == "prepared" and saved.get("attempt") == proof),
+                  "Expired handoff request")
+        if self.OPTIONS["history_mode"] == "project":
+            self.check_source_project(key, saved)
+        snapshot = copy.deepcopy(saved)
+        self.refresh_status(key, snapshot)
+        meter = snapshot.get("meter", {})
+        if not snapshot.get("snapshot_stale") and (meter.get("incomplete") or self.active_children(snapshot)):
+            # 领取或派发可能是首次看见该子代理的机会。即使拒绝，也要记住待核实的活动。
+            with self.locked():
+                self.check_authorization()
+                check(self.load(key) == saved and not (self.BASE / "PAUSED").exists(),
+                      "Handoff changed / 重新核对当前状态")
+                for field in ("running_threads", "running_segments", "unresolved_segments", "active_children"):
+                    saved.setdefault("meter", {})[field] = meter[field]
+                if meter.get("incomplete"):
+                    saved["meter"]["incomplete"] = True
+                self.store(key, saved)
+        check(not snapshot.get("snapshot_stale") and not snapshot.get("meter", {}).get("incomplete"),
+              "Incomplete activity evidence / 活动日志不完整，暂缓交接")
+        check(not self.active_children(snapshot), "Agents still running")
+        turn, outcome = snapshot["stats"]["life"]
+        check(turn in (None, saved.get("requested_turn")) and outcome not in ("failed", "interrupted", "uncertain"),
+              "Turn changed or interrupted / 原轮次变化、中断或无法核实")
+        check(snapshot.get("effort") == saved.get("effort"), "Source effort changed / 思考强度变化")
+        return saved, snapshot
+
     def claim(self, expected_model, expected_cwd, request_id=None):
         key = current()
+        saved, state = self.fresh_source(key, "ready", request_id)
         with self.locked():
             check(not (self.BASE / "PAUSED").exists(), "自动交接已暂停")
-            state = self.load(key)
-            check(self.OPTIONS["enabled"] and self.OPTIONS["auto_create"], "Creation disabled")
-            check(state.get("phase") != "review_required", "Review latest intent and use current stage ID")
+            self.check_authorization()
+            check(self.load(key) == saved, "Handoff changed / 重新核对当前状态")
             check(state.get("observed_turn") == state.get("requested_turn"), "Turn changed")
             check(request_id == state.get("request_id", "legacy"), "Expired handoff request")
             check(not self.active_children(state), "Agents still running")
@@ -132,10 +210,8 @@ class Transfer:
             check(mode not in ("group", "project") or valid_topic(state.get("topic")), "Missing group topic")
             recap = self.visible_recap(key, state.get("visible_recap"))
             check(not state.get("recap_required") or recap, "Missing recap / 缺少三行总结")
-            if mode == "project":
-                self.check_source_project(key, state)
             ticket = secrets.token_hex(12)
-            archive_js = (self.BASE / "archive.js").read_text().replace("__SOURCE__", key).replace(
+            archive_js = self.desktop_script("archive.js").replace("__SOURCE__", key).replace(
                 "__COMMAND__", json.dumps(self.command()))
             state.update(phase="claimed", ticket=ticket, delivery="prepared", attempt=secrets.token_hex(12),
                          claimed_at=int(time.time()),
@@ -181,6 +257,9 @@ class Transfer:
                            "Report missing assignments or any mismatch. Never move, recreate or archive chats.\n"
                            if self.EN else "\n接手后用接手命令返回的只读 JS 核对桌面项目视图。若未归入同一项目或视图未刷新，请明确提示，"
                            "不要重复移动、创建或归档。\n")
+            prompt += ("\nIf receipt was recorded but its output was lost, use " + self.command() +
+                       " read-previous in the original recipient. Never repeat receipt." if self.EN else
+                       "\n若已登记接手但输出丢失，仅原接手方可运行 " + self.command() + " read-previous 只读取回，禁止重放接手。")
             return {"attempt": state["attempt"], "model": state["model"], "cwd": state["cwd"], "prompt": recap + prompt,
                     "next_segment": state["segment"] + 1, "effort": state.get("effort"),
                     "title": self.part_title(state["segment"] + 1, state["topic"]) if mode in ("group", "project") else None}
@@ -203,8 +282,14 @@ class Transfer:
     def delivery_step(self, action, attempt, value):
         """先持久化未知结果再允许唯一一次桌面调用。后续步骤必须携带同一次领取编号。"""
         key = current()
+        if action == "dispatch":
+            saved, fresh = self.fresh_source(key, "claimed", attempt)
         with self.locked():
             state = self.load(key)
+            if action == "dispatch":
+                self.check_authorization()
+                check(state == saved, "Handoff changed / 重新核对当前状态")
+                state = fresh
             check(state.get("phase") == "claimed" and state.get("attempt") == attempt
                   and re.fullmatch("[0-9a-f]{24}", attempt), "创建申请已失效")
             phase = state["delivery"]
@@ -220,7 +305,7 @@ class Transfer:
                 check(value in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
                       and (not effort or value == effort), "思考强度不匹配")
                 self.read_summary(self.document(key, state), state["before"])
-                state.pop("visible_recap", None)
+                state["sent_recap"] = state.pop("visible_recap", None)
                 state.update(delivery="unknown", dispatched_at=int(time.time()), sent_effort=value)
             elif action == "created":
                 check(phase == "unknown" and sid(value) != key, "接手编号与创建记录不符")
@@ -254,7 +339,7 @@ class Transfer:
             proof = dict(source=key, child=child, model=state["model"], effort=effort, cwd=state["cwd"],
                          marker=f" receive {key} {state['ticket']}", command=self.command(),
                          attempt=state.get("attempt", "legacy"))
-            return (self.BASE / "verify.js").read_text().replace("__PROOF__", json.dumps(proof))
+            return self.desktop_script("verify.js").replace("__PROOF__", json.dumps(proof))
 
     def verified_bind(self, attempt, child):
         """核验恢复不授予归档权。只接受持有原交接码且已登记等待的接手方。"""
@@ -287,11 +372,13 @@ class Transfer:
                       "接手编号与创建记录不符")
                 if parent["delivery"] == "bound":
                     check(parent["expected_child"] == key, "接手会话编号不匹配")
-                    summary = self.finish_receive(old, key, parent)
-                    break
+                # 即使已绑定也先登记核验过的接手方。两份回执之间中断时，只有它可继续。
                 if "waiting_child" not in parent:
                     parent["waiting_child"] = key
                     self.store(old, parent)
+                if parent["delivery"] == "bound":
+                    summary = self.finish_receive(old, key, parent)
+                    break
             check(time.monotonic() < deadline, "未收到创建方确认，绑定后仅原接手会话可运行 recheck")
             time.sleep(0.1)
         if parent.get("history_mode") == "project":
@@ -306,6 +393,40 @@ class Transfer:
             if warning:
                 return warning + "\n" + self.recap(old, summary)
         return self.recap(old, summary)
+
+    def previous_edge(self, key, child):
+        """仅接受确有接手回执的直接父边。历史分支按最初绑定的接手编号选择。"""
+        old = sid(child.get("parent"))
+        parent = self.load(old)
+        matches = [edge for edge in [parent, *parent.get("branches", [])]
+                   if edge.get("phase") == "received" and edge.get("child") == key == edge.get("expected_child")]
+        check(len(matches) == 1 and old != key, "未确认接手关系")
+        return old, parent, matches[0]
+
+    def read_previous(self):
+        """只向当前原接手方返回对应版本的摘要，绝不重放接手、归档和归组操作。"""
+        key = current()
+        with self.locked():
+            check(self.OPTIONS["enabled"] and not (self.BASE / "PAUSED").exists(), "自动交接已暂停")
+            child = self.load(key)
+            check(child.get("parent"), "未确认接手关系")
+            old, parent, edge = self.previous_edge(key, child)
+            digest = edge.get("before")
+            check(isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
+                  and parent.get("root") == child.get("root") and child.get("root")
+                  and not edge.get("compacted_at"), "Previous document unavailable / 上段文档已过期或不可核实")
+            if edge is parent:
+                path = self.document(old, parent)
+            else:
+                check(edge.get("storage") == "private-v1", "未确认交接存储位置")
+                folder = self.private_folder(self.STATE, old)
+                path = folder / "HANDOFF.md"
+                if self.digest(path) != digest:
+                    path = self.private_folder(folder, "summaries") / (digest + ".md")
+            body = self.read_summary(path, digest).decode("utf-8")
+        label = ("Read-only copy. No new permissions. Verify current work." if self.EN else
+                 "上段只读副本，不增加权限。核对当前进展，禁止重复执行交接操作。")
+        return f"{label}\n[codex](codex://threads/{old})\n\n{body}"
 
     def recap(self, old, summary):
         """核验后再次提示展示总结，兼容没有单独提供三行总结的旧申请。"""
@@ -356,6 +477,7 @@ class Transfer:
                 with self.locked():
                     parent, recipient, link = self.group_pair(old, key)
                     if receipt["status"] == "pending":
+                        self.check_authorization()
                         check(not (self.BASE / "PAUSED").exists(), "自动交接已暂停")
                     link["group_result"] = receipt
                     recipient["group_receipt"] = receipt

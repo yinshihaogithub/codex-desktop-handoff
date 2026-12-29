@@ -29,7 +29,7 @@ def inspect_threads(rpc, keys):
     return result
 
 
-def project_plan(rpc, keys, root, known):
+def project_plan(rpc, keys, root, known, *, inspect_only=False):
     """禁止按标题合并或搬离用户已有的项目。只复用归属有证据的项目。"""
     rows = inspect_threads(rpc, keys)
     assigned = {r["projectId"] for r in rows.values() if r["projectId"] is not None}
@@ -40,7 +40,7 @@ def project_plan(rpc, keys, root, known):
         project = rpc("project/read", {"projectId":target})["project"]
         check(project["id"] == target and root in [r["path"] for r in project["roots"]],
               "Project root mismatch / 项目与工作目录不符")
-    else:
+    elif not inspect_only:
         # 未分配的会话可能与其他项目共用路径，不能据此直接改归属或再建一个重名入口。
         cursor, cursors = None, set()
         while True:
@@ -83,7 +83,7 @@ class Projects:
         return (self.BASE / "sidebar.js").read_text().replace(
             "__THREAD_IDS__", json.dumps([sid(k) for k in keys]))
 
-    def project_members(self, keys, *, history=False):
+    def project_members(self, keys, *, history=False, confirming=False):
         """在持锁状态下重新核对原目录、父子关系和最初的绑定编号。"""
         records = [self.load(sid(key)) for key in keys]
         root = records[0].get("root")
@@ -91,30 +91,64 @@ class Projects:
               and str(Path(root).resolve()) == root and Path(root) not in (Path.home(), Path("/"))
               and all(s.get("root") == root for s in records), "Cannot verify original root / 无法确认原始工作目录")
         for old, child, parent, recipient in zip(keys, keys[1:], records, records[1:]):
-            check(parent.get("phase") == "received" and parent.get("child") == parent.get("expected_child") == child
-                  and (parent.get("archive") == "disabled" or history and parent.get("archive") == "confirmed")
-                  and recipient.get("parent") == old,
+            edges = [parent, *parent.get("branches", [])] if confirming else [parent]
+            matches = [e for e in edges if e.get("phase") == "received"
+                       and e.get("child") == e.get("expected_child") == child]
+            check(len(matches) == 1 and recipient.get("parent") == old
+                  and (matches[0].get("archive") == "disabled" or history and matches[0].get("archive") == "confirmed"),
                   "Unverified handoff link / 接力关系未经核实")
+            if parent.get("project_pending"):
+                check(parent.get("project_pending_child", parent.get("child")) == child
+                      and matches[0].get("history_mode") == "project",
+                      "Pending assignment changed / 待确认关系已变化")
+        check(not records[-1].get("project_pending"), "Incomplete operation scope / 项目操作范围不完整")
         return records, root
 
-    def project_chain(self, key, topic, *, apply=False, pair=None):
+    def confirm_project(self, key, project_id=None):
+        """确认人工对齐的归属。未指定项目时只预览，不调用任何桌面写接口。"""
+        with self.locked():
+            source = self.load(sid(key))
+            if source.get("project_source_pending"):
+                key = sid(source["project_source_pending"])
+                source = self.load(key)
+            operation = source.get("project_operation")
+            if operation:
+                members = operation["members"]
+            else:
+                check(source.get("project_pending"), "No pending project assignment / 没有待确认的项目操作")
+                members = [key, sid(source.get("project_pending_child", source.get("child")))]
+            check(members and members[0] == key, "Incomplete operation scope / 项目操作范围不完整")
+        return self.project_chain(key, None, apply=project_id is not None, scope=members,
+                                  confirmation=sid(project_id) if project_id is not None else None)
+
+    def project_chain(self, key, topic, *, apply=False, pair=None, scope=None, confirmation=None):
         """默认只预览。历史补齐仅处理无分支的完整链，自动接手仅处理本次交接对。"""
-        check(valid_topic(topic), "Provide a short redacted group topic / 请提供脱敏短标题")
-        if pair is None:
+        if scope is not None:
+            check(not pair and (not apply or confirmation), "Missing project confirmation / 缺少项目确认")
+            keys = scope
+        elif pair is None:
             rows = self.chain(key)
             check(all(row["depth"] == i for i, row in enumerate(rows)),
                   "Branched chain / 存在历史分支，不自动批量移动")
             keys = [r["thread"] for r in rows]
         else:
             keys = [key, pair]
+        if scope is None:
+            check(valid_topic(topic), "Provide a short redacted group topic / 请提供脱敏短标题")
         gate = self.STATE / ".group-lock"
         check(not gate.is_symlink(), "状态锁不安全")
         with gate.open("a+b") as guard:
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.locked():
-                records, root = self.project_members(keys, history=pair is None)
+                records, root = self.project_members(keys, history=pair is None, confirming=scope is not None)
                 if apply:
                     self.project_allowed()
+                if scope is not None:
+                    original = records[0]
+                    operation = original.get("project_operation")
+                    check((operation["members"] == keys if operation else original.get("project_pending") and
+                           keys == [key, original.get("project_pending_child", original.get("child"))]),
+                          "Pending operation changed / 待确认项目操作已变化")
                 if pair:
                     check(records[0].get("history_mode") == "project" and records[0].get("archive") == "disabled",
                           "Project assignment not requested / 本次未授权项目归组")
@@ -129,31 +163,39 @@ class Projects:
                 journal = dict(records[0].get("project_operation", {}), members=keys)
             with self.project_server() as rpc:
                 saved = next(iter(known), None)
-                before, target = project_plan(rpc, keys, root, saved)
+                before, target = project_plan(rpc, keys, root, saved, inspect_only=scope is not None)
                 for name, record, receipt in zip(keys, records, prior):
                     item = before[name]
                     check(record.get("cwd", item["cwd"]) == item["cwd"], "Thread directory changed / 会话目录变化")
                     check(not receipt.get("project_id") or item["projectId"] == receipt["project_id"],
                           "Manual reassignment / 已手动更改归属，保留现状")
                 pending = [k for k in keys if before[k]["projectId"] is None]
+                uncertain = False
                 for previous in journals:
                     inflight = previous.get("inflight")
-                    check(not inflight or (inflight in keys and target and before[inflight]["projectId"] == target),
-                          "Uncertain project write. Inspect manually. / 项目写入结果不明，禁止重放")
+                    if inflight and not (inflight in keys and target and before[inflight]["projectId"] == target):
+                        uncertain = True
                     check(all(k in keys and before[k]["projectId"] == target for k in previous["confirmed"]),
                           "Manual reassignment / 已手动更改归属，保留现状")
                 confirmed = [k for k in keys if k not in pending]
                 journal.update(confirmed=confirmed, inflight=None)
                 if not apply:
-                    return dict(status="preview", create_project=not target, target_project_id=target,
-                                new_project_name=None if target else topic, members=len(keys), unassigned=pending)
+                    create = not target and not uncertain and scope is None
+                    return dict(status="preview", create_project=create, target_project_id=target,
+                                confirmation_required=uncertain or scope is not None,
+                                new_project_name=topic if create else None, members=len(keys), unassigned=pending)
+                if scope is not None:
+                    check(target == confirmation and not pending, "Check all project members / 请先人工核对全部成员和项目编号")
+                else:
+                    check(not uncertain, "Uncertain project write. Inspect manually. / 项目写入结果不明，禁止重放")
 
                 def record(**fields):
                     # 每次发出写请求前保存目标。响应遗失时只允许通过读回确认，禁止盲重试。
+                    check(scope is None, "Confirmation cannot move members / 人工确认不允许移动会话")
                     journal.update(fields)
                     with self.locked():
                         self.project_allowed()
-                        current, _ = self.project_members(keys, history=pair is None)
+                        current, _ = self.project_members(keys, history=pair is None, confirming=scope is not None)
                         current[0]["project_operation"] = dict(journal)
                         self.store(keys[0], current[0])
 
@@ -183,10 +225,18 @@ class Projects:
                 receipt = dict(status="assigned", project_id=target, members=len(keys))
                 with self.locked():
                     self.project_allowed()
-                    current, _ = self.project_members(keys, history=pair is None)
+                    current, _ = self.project_members(keys, history=pair is None, confirming=scope is not None)
+                    if scope is not None:
+                        check(current[0].get("project_operation") == records[0].get("project_operation")
+                              and current[0].get("project_pending") == records[0].get("project_pending"),
+                              "Pending operation changed / 待确认项目操作已变化")
                     for name, state in reversed(list(zip(keys, current))):
-                        state.pop("project_operation", None)
+                        prior_operation = state.pop("project_operation", None)
+                        if confirmation and prior_operation:
+                            state.setdefault("project_history", []).append(
+                                dict(operation=prior_operation, confirmed_project=confirmation))
                         state.pop("project_pending", None)
+                        state.pop("project_pending_child", None)
                         state.pop("project_source_pending", None)
                         state["project_result"] = receipt
                         self.store(name, state)
@@ -194,6 +244,7 @@ class Projects:
 
     def project_allowed(self):
         """仅明确选择项目模式且未暂停时，才允许新增项目或调整项目归属。"""
+        self.check_authorization()
         check(self.OPTIONS["enabled"] and self.OPTIONS["auto_create"] and self.OPTIONS["history_mode"] == "project"
               and not (self.BASE / "PAUSED").exists(), "Project mode disabled or paused / 未启用项目模式或已暂停")
 

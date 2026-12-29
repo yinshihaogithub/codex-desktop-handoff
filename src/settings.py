@@ -2,11 +2,12 @@
 from pathlib import Path
 import tomllib
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 CONFIG_VERSION = 1
 V3_MODULES = ("state.py", "usage.py", "forecast.py", "checkpoint.py", "cleanup.py", "recovery.py",
            "migration.py", "diagnostics.py", "transfer.py", "hooks.py", "messages.py", "verify.js")
-MODULES = V3_MODULES + ("projects.py", "sidebar.js")
+V4_MODULES = V3_MODULES + ("projects.py", "sidebar.js")
+MODULES = V4_MODULES + ("process.js",)
 PROGRAMS = ("group.py", "settings.py", "handoff.py", "open.js", "archive.js", "install.py", "README.md") + MODULES
 LIMITS = {"max_rounds", "parallel_max_rounds", "max_context_tokens"}
 SCHEMA = {

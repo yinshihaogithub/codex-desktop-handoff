@@ -36,6 +36,7 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
         self.BASE, self.HOME, self.STATE = base, base.parent, base / "state"
         self.CFG = settings.load_config(base / "config.toml")
         self.OPTIONS, self.CLEAN = self.CFG["handoff"], self.CFG["cleanup"]
+        self.configured_options = dict(self.OPTIONS)
         self.FORECAST, self.DISPLAY = self.CFG["forecast"], self.CFG["display"]
         self.EN = self.DISPLAY["language"] == "en"
         self.SECTIONS = EN_SECTIONS if self.EN else ZH_SECTIONS
@@ -43,6 +44,11 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
         self.KEEP_VERSIONS = self.CLEAN["checkpoint_versions"]
         self.CLEANUP_LOG = self.STATE / ".cleanup"
         self.select_limits({})
+
+    def check_authorization(self):
+        """长查询结束或发起外部写入前，重新核对本进程启动时的授权。"""
+        check(settings.load_config(self.BASE / "config.toml")["handoff"] == self.configured_options,
+              "Handoff settings changed / 交接配置已变化，请重新核对")
 
     def select_limits(self, state):
         """只对精确匹配的原项目应用三个用量阈值。"""
@@ -92,6 +98,7 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
                 turn = state.get("observed_turn") or state.get("requested_turn")
                 check(turn and state.get("phase") in (None, "requested", "ready"), "当前没有待交接任务")
                 state.pop("visible_recap", None)
+                state.pop("stage_operation", None)
                 state.update(phase="skipped", skipped_turn=turn, skip_reason=args[1], skip_ack=False,
                              pending_intent=args[1] in ("paused", "waiting", "denied") and bool(state.get("requested_turn")))
                 self.store(key, state)
@@ -107,6 +114,9 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
             print(self.recover(args[1], preview=args[0] == "preview"))
         elif len(args) in (1, 2) and args[0] == "diagnose":
             print(encode(self.diagnose(*args[1:])))
+        elif len(args) in (1, 2) and args[0] == "history":
+            key = args[1] if len(args) == 2 else current()
+            print(self.dashboard(self.chain(key, history=True), history=True))
         elif len(args) in (1, 2, 3) and args[0] in ("chain", "dashboard", "group-scan"):
             as_json = args[-1] == "--json"
             params = args[1:-1] if as_json else args[1:]
@@ -120,6 +130,8 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
         elif len(args) in (3, 4) and args[0] == "project-chain":
             check(len(args) == 3 or args[3] == "--apply", "参数错误")
             print(encode(self.project_chain(args[1], args[2], apply=len(args) == 4)))
+        elif len(args) in (2, 3) and args[0] == "project-confirm":
+            print(encode(self.confirm_project(*args[1:])))
         elif len(args) == 2 and args[0] == "show-sidebar":
             print(self.sidebar_code([r["thread"] for r in self.chain(args[1])]))
         elif len(args) in (3, 4) and args[0] == "group-repair":
@@ -128,6 +140,10 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
             print(encode(result))
             if result.get("status") == "unconfirmed":
                 raise SystemExit(1)
+        elif args == ["read-previous"]:
+            print(self.read_previous())
+        elif len(args) == 2 and args[0] == "resume-stage":
+            print(self.resume_stage(args[1]))
         elif args == ["show-open"]:
             print(self.show_open())
         elif args and args[0] == "stage":
@@ -195,7 +211,9 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
                               trigger_reason=state.get("trigger_reason") if state.get("phase") in
                                   ("requested", "ready", "claimed", "received") else None,
                               project_result=state.get("project_result"),
-                              project_pending=bool(state.get("project_pending") or state.get("project_source_pending")),
+                              project_pending=bool(state.get("project_pending") or state.get("project_source_pending")
+                                                   or state.get("project_operation")),
+                              stage_pending=bool(state.get("stage_operation")),
                               project_inflight=state.get("project_operation", {}).get("inflight"),
                               forecast=self.forecast(state, time.time()), notices=state.get("notices", []),
                               checkpoint={k: v for k, v in state.get("checkpoint", {}).items()
@@ -210,7 +228,7 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Rec
                 (self.BASE / "PAUSED").unlink(missing_ok=True)
             print(localize("自动交接已启用", self.EN))
         else:
-            raise Refuse("Commands / 可用命令 status diagnose chain dashboard project-chain show-sidebar group-scan group-repair release show-verify recheck cleanup-preview cleanup-status monitor watch preview recover checkpoint pause resume")
+            raise Refuse("Commands / 可用命令 status diagnose chain dashboard history read-previous resume-stage project-chain project-confirm show-sidebar group-scan group-repair release show-verify recheck cleanup-preview cleanup-status monitor watch preview recover checkpoint pause resume")
 
 
 try:

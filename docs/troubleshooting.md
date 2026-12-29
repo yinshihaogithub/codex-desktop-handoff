@@ -10,7 +10,7 @@ Run `python3 -IS install.py doctor` in the checkout. Review the selected Codex v
 | ready | Summary exists. Only before a creation attempt, use show-open within the source thread to retrieve the current code |
 | claimed | Inspect delivery with diagnose. Follow the table below |
 | review_required | Return to the original thread, check the current task and stage a new summary only if needed |
-| received | The recipient has read the summary. The archive outcome is separate |
+| received | Receipt is recorded. Use read-previous if the output was lost. Check project or archive status separately |
 | pre_seen with no pre_recognized | The observed event names do not prove that the guard can recognize specific actions |
 | Cleanup reports errors | Check permissions, backup manifests and archive evidence. Do not force deletion |
 
@@ -31,6 +31,16 @@ python3 -IS "${CODEX_HOME:-$HOME/.codex}/desktop-handoff/handoff.py" recover THR
 
 If an installation or uninstall detects modified trust entries, do not restore an entire old config. Pause, inspect only the managed command groups, compare your own edits and preserve unrelated settings. A changed Python path requires the original interpreter for the migration.
 
+
+## Local summary interrupted / 摘要写入中断
+
+If `status` shows `stage_pending`, inspect the original request in the source. When the same document reached disk, use the original request ID from its stage instruction. The command checks the turn and digest and returns the creation script without running it. A new turn invalidates the old request. If the document never reached disk, only the exact original stage input can finish that request. Stop on a mismatch.
+
+```sh
+python3 -IS "$helper" resume-stage REQUEST_ID
+```
+
+若显示日志不全，先等待子代理结束、日志恢复或最后一行完整写入，再检查 `status` 和 `monitor`。领取与发出之前都会复核。缺少活动证据时禁止接管。助手命令返回进程编号时只收取原进程的输出，超时后先查状态。
 
 ## Creation interrupted / 创建中断
 
@@ -56,6 +66,14 @@ python3 -IS "$helper" recheck SOURCE_UUID
 ```
 
 先核对侧栏和 `diagnose`。原接手方必须已经用正确的交接码登记等待。在来源会话执行 `show-verify`，只在该会话内核对并执行输出的脚本一次。确认绑定后回到原接手会话运行 `recheck`。找不到最初指令、编号不符、模型或强度不符时停止。不要另开会话、重复运行创建脚本或手改状态。
+
+If `delivery` is still `bound` after an interrupted receipt, the registered recipient can finish with `recheck`. If the source already shows `received`, run the following **only in the verified recipient**. This reads the original document, including a verified historical version if the source was reused. It refuses a paused installation, changed content or an expired document.
+
+```sh
+python3 -IS "$helper" read-previous
+```
+
+接手已登记但输出丢失时，只在原接手方用 `read-previous` 取回正文。它不会重放接手、归档或移动。当前仅需查看上段总结时，按 README 中的 `history` 命令导出。
 
 ## Project view / 侧栏仍在“最近”
 
@@ -84,6 +102,18 @@ python3 -IS "$helper" project-chain THREAD_UUID '示例项目' --apply
 历史补齐仅处理双方关系完整、原目录一致且当前未归档的单条接力链。存在分支、手工恢复、已归档会话、项目冲突或手动移出时会停止。它不会恢复归档。来源无项目但原目录已经注册时，先在桌面端核对来源应属的项目。项目回执 `assigned` 只说明本机服务读回一致。再运行 `show-sidebar`，核对桌面项目列表和实际显示。
 
 If a write is interrupted, inspect `diagnose`, `status` and the preview. A missing creation result or unverified move is never automatically resent. An older operation may have created an empty project or assigned some members. Keep that evidence. Do not repeat receipt, create another project or edit the state file.
+
+### Confirm an existing project / 确认现有项目
+
+If a pending project write has an unknown outcome, preview the original members. Use the original source thread ID. Resolve membership manually in the desktop app first. Run the preview again and check that `unassigned` is empty. Use only the exact local `target_project_id` shown in that preview. The desktop project ID may use a different format.
+
+```sh
+python3 -IS "$helper" project-confirm SOURCE_UUID
+# Only after checking every member and the original root
+python3 -IS "$helper" project-confirm SOURCE_UUID PROJECT_UUID
+```
+
+不传项目编号时只读预览，暂停期间也能使用。传入编号后会再次核对原工作目录、接力关系和全部未归档成员，只写本地回执并保留原操作记录。需要已启用且未暂停的项目模式。若来源后来分支，只按当时的操作范围确认。项目冲突、目录变化或成员无法核实时停止。该命令不会创建、移动、恢复归档或删除空项目。
 
 ## Missing recap / 看不到总结
 
