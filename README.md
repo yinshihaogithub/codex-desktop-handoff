@@ -2,9 +2,11 @@
 
 [简体中文](README.zh-CN.md) · [Configuration](docs/configuration.md) · [Privacy](docs/privacy.md) · [Troubleshooting](docs/troubleshooting.md)
 
-A local macOS helper for long Codex Desktop tasks. It counts distinct responses across the main thread and its agents, tracks recent context usage and asks the assistant to save short checkpoints. With explicit opt-in it can request a fresh conversation, resume from a summary and keep related chats in one sidebar section or archive the previous chat after verification.
+A local macOS helper for long Codex Desktop tasks. It counts distinct responses across the main thread and its agents, tracks recent context usage and asks the assistant to save short checkpoints. With explicit opt-in it can request a fresh conversation, resume from a summary and assign related chats to one local project, manage a section or archive the previous chat after verification.
 
-**0.3.1 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
+**0.4.0 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
+
+New transfers start with a link to the previous chat and three short lines covering completed work, actual checks and the next step. The assistant writes these separately. The full five-section handoff stays in private storage until the recipient verifies it. Older requests retain the instruction to recap after receipt.
 
 ## Try it without changing Codex
 
@@ -19,7 +21,16 @@ The demo shows a normal progress event, a checkpoint and a threshold crossing. T
 
 ## Choose how to keep history
 
-Set `handoff.history_mode` in a private preset. With `auto_create = true`, `group` puts the two verified chats in a native sidebar section, `keep` leaves them where they are, and `archive` requests archiving only the immediate source. The [group preset](examples/group.zh-CN.toml) enables automatic creation and grouping. Choose `language = "en"` for English prompts. Grouping keeps the project and working directory intact. Check [compatibility and failure handling](docs/configuration.md) before enabling it.
+With `auto_create = true`, select one `handoff.history_mode` in a private preset. Choose `language = "en"` for English prompts.
+
+| Mode | Effect |
+|---|---|
+| [project](examples/project.zh-CN.toml) | For sidebars grouped by project. Reuse the source project or authorize creation of a local project at the original root and assignment of the verified pair. |
+| [group](examples/group.zh-CN.toml) | Manage a native thread section. Unassigned chats may still appear in Recent. |
+| keep | Leave both chats in place. |
+| archive | Request archiving only the immediate source after verification. |
+
+The helper checks local membership and desktop project listings separately. It leaves sidebar preferences unchanged. Check the actual view in the desktop app. Upgrades preserve existing modes and pause state. See [history preview and verification](docs/troubleshooting.md) before moving earlier chats.
 
 ## Install on a Mac
 
@@ -68,7 +79,7 @@ python3 -IS "$helper" chain THREAD_UUID --json
 
 If creation stops, run `diagnose` first. Only an unsent attempt can be released. An unknown result must be verified against the existing recipient. Never reissue the create request. See [recovery and grouping repair](docs/troubleshooting.md) for the exact steps.
 
-Version 0.3 adds [per-project limits](docs/configuration.md), a configurable 30-second binding wait, and read-only upgrade preflight. The preflight checks the selected settings and state formats. Pass the same `--config` to preflight and upgrade when replacing settings.
+Read-only upgrade preflight checks the selected settings and state formats, including [per-project limits](docs/configuration.md) and the binding wait. Pass the same `--config` to preflight and upgrade when replacing settings.
 
 ## Learn more
 

@@ -15,6 +15,8 @@ flowchart LR
   G -->|receive| H[received]
   H -->|archive| I[Archive verification]
   H -->|group| K[Verify section membership]
+  H -->|project| P[Verify local project membership]
+  P --> Q[Read desktop project list and view mode]
   H -->|keep| L[Leave both chats in place]
   D -->|skip with reason| J[skipped]
 ```
@@ -40,6 +42,14 @@ The source keeps `phase = claimed` until receipt. The `delivery` field distingui
 
 ## Module boundaries / 模块职责
 
-`handoff.py` assembles the CLI. `settings.py`, `migration.py` and `state.py` define options, compatibility and private storage. `usage.py`, `forecast.py` and `hooks.py` process events. `checkpoint.py`, `transfer.py`, `recovery.py` and `cleanup.py` handle documents, delivery, observed failures and retention. `group.py` uses the local app-server. `diagnostics.py` and `messages.py` format local reports. The three JS templates run only in the desktop tool environment.
+`handoff.py` assembles the CLI. `settings.py`, `migration.py` and `state.py` define options, compatibility and private storage. `usage.py`, `forecast.py` and `hooks.py` process events. `checkpoint.py`, `transfer.py`, `recovery.py` and `cleanup.py` handle documents, delivery, observed failures and retention. `group.py` and `projects.py` use the local app-server for sections and projects respectively. `diagnostics.py` and `messages.py` format local reports. The four JS templates run only in the desktop tool environment.
 
 分组操作使用独立文件锁，写操作前登记意图，完成后保存分组编号或核验结果。所有本地写入重新核对接力双方。分组调用和本地回执无法组成同一个原子操作。缺少可靠证据时，修复命令保留现场。
+
+## Project evidence / 项目核验
+
+The source writes three dedicated recap lines alongside the pending request. Claim validates them again and puts them above the receipt instruction. Dispatch removes the temporary recap field. The recipient still verifies the ticket, thread and document before reading the internal summary.
+
+项目写入和会话分区共用互斥锁。每个项目写请求先记录意图，再读回项目编号和原有工作目录。历史补齐会检查中间各段的未完成操作，不能靠重新扫描整条链重复发出结果未知的请求。建项目和分配各段是独立操作，中断可能留下空项目或部分成员。工具不会自动回滚外部修改。
+
+Local app-server IDs and desktop project IDs can use different formats. Each check compares IDs within one interface. Desktop recovery checks membership using the recent and pinned lists because an individual thread read may omit that field. After receipt, the desktop script compares both chats with the project list and grouping preference. Visual confirmation remains a separate step.

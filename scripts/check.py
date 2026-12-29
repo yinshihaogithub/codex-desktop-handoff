@@ -37,7 +37,7 @@ for path in sorted(files):
             if not link.startswith(("https://","#")) and not (path.parent / link).is_file():
                 raise SystemExit(f"Broken documentation link: {relative}")
 print(f"Checked {len(files)} files for common private data patterns and local documentation links",flush=True)
-for name in ("config.toml","auto.zh-CN.toml","group.zh-CN.toml"):
+for name in ("config.toml","auto.zh-CN.toml","group.zh-CN.toml","project.zh-CN.toml"):
     subprocess.run([sys.executable,"-IS","install.py","check-config","--config","examples/"+name],
                    cwd=ROOT,check=True)
 for path in sorted((ROOT/"tests").glob("test_*.py")):

@@ -89,7 +89,10 @@ async function flow(mode) {
     const headings=instruction.split("\n").filter(t=>t.startsWith("## "));
     assert.equal(headings.length,5);
     const body=headings.map((h,i)=>h+"\n示例摘要 "+i+"。\n").join("\n");
-    const open=helper(["stage"],body);
+    assert.match(instruction,/stage [a-f0-9]{24} --recap/);
+    const recap="DONE | 完成示例开发\nCHECKED | 离线校验通过\nNEXT | 补充文档\n\n";
+    const request=instruction.match(/stage ([a-f0-9]{24}) --recap/)[1];
+    const open=helper(["stage",request,"--recap"],recap+body);
     assert.equal(fs.readFileSync(join(install,"state",old,"HANDOFF.md"),"utf8"),body);
     assert.equal(fs.existsSync(join(root,"HANDOFF.md")),false);
     if(parallel){
@@ -101,7 +104,8 @@ async function flow(mode) {
     const tools={
       exec_command:async({cmd})=>run("/bin/sh",["-c",cmd]),
       mcp__codex_app__list_threads:async params=>{
-        if(params.mode==="recent") return response({threads:[{id:old,hostId:"local",model,cwd:root}],pinnedThreads:[]});
+        if(params.mode==="recent") return response({threads:[{id:old,hostId:"local",model,cwd:root,projectId:null},
+          ...(prompt?[{id:child,hostId:"local",projectId:null}]:[])],pinnedThreads:[]});
         assert.equal(params.archived,true);
         return response({threads:archives?[{id:old,hostId:"local"}]:[]});
       },
@@ -111,6 +115,9 @@ async function flow(mode) {
         assert.match(job.prompt,/persistent.*ultra/);
         assert.equal(job.title,"【第2段】项目开发");
         assert.equal(job.target.type,"projectless");
+        assert.ok(job.prompt.startsWith("**[上段总结](codex://threads/"+old+")**"));
+        assert.match(job.prompt,/完成示例开发\n.*离线校验通过\n.*补充文档/);
+        assert.ok(!job.prompt.includes("示例摘要"));
         prompt=job.prompt;
         return response({threadId:child});
       },

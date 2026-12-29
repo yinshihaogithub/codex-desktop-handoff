@@ -10,7 +10,11 @@ class Diagnostics:
         stage = state.get("delivery") or state.get("phase")
         if state.get("group_result", {}).get("status") in ("pending", "unconfirmed"):
             stage = "group"
+        if state.get("project_pending") or state.get("project_operation") or state.get("project_source_pending"):
+            stage = "project"
         actions = {
+            "project": ("Inspect project-chain and show-sidebar. Do not replay writes.",
+                        "请用 project-chain 预览并用 show-sidebar 核对桌面，禁止重放结果不明的写操作。"),
             "review_required": ("Review latest intent in the source and stage a fresh summary.",
                                 "请在原会话核实最新任务，按新申请重新提交摘要。"),
             "prepared": ("Not dispatched. Use release in the source, then show-open if still needed.",
@@ -40,7 +44,7 @@ class Diagnostics:
                     rows.append(dict(thread=name, phase=state.get("phase", "watching" if state else "unseen"),
                                      delivery=state.get("delivery"), candidate=state.get("candidate_child"),
                                      expected=state.get("expected_child"), waiting=state.get("waiting_child"),
-                                     group=state.get("group_result"), action=action))
+                                     group=state.get("group_result"), project=state.get("project_result"), action=action))
             return rows
 
     def chain(self, key):

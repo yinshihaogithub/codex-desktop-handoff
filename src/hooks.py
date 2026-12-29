@@ -45,32 +45,46 @@ class Hooks:
     def request(self, state):
         sections = "\n\n".join("## " + h for h in self.SECTIONS)
         title_arg = hint = ""
-        if self.OPTIONS["history_mode"] == "group":
+        if self.OPTIONS["history_mode"] in ("group", "project"):
             title_arg = " 'TOPIC'"
             hint = ("Replace TOPIC with a redacted 2–40 character topic for this segment. Only letters, numbers, spaces and hyphens. It will be visible in the sidebar.\n"
                     if self.EN else "把 TOPIC 替换为本段实际工作内容的脱敏短标题，保留单引号，只用汉字、字母、数字、空格和短横线，2 至 40 字。标题会展示在侧栏，不含路径、账号或私密信息。\n")
+        if self.OPTIONS["history_mode"] == "project":
+            hint += ("The topic may become a local project name.\n" if self.EN else "标题可能用于本地项目名称。\n")
+        hint += ("Fill DONE, CHECKED and NEXT separately for the first chat message. Keep the labels and blank line. "
+                 "Use 2–100 characters per line, letters, numbers, spaces and simple punctuation. No paths, links, names, IDs or private details. State when untested.\n"
+                 if self.EN else "前三行直接展示在新会话开头。分别填写已完成、实际验证和下一步，未验证须写明。保留英文标签和空行，"
+                 "每行正文 2 至 100 字，只用中英文字、数字、空格和简单标点，不含路径、链接、姓名、编号或私有资料。\n")
         s = state["stats"]
         if self.EN:
             return f"""{self.footer(state)}
 Handoff requested. Recheck the latest user intent. Do not start more work. If done, paused, cancelled, waiting for a decision or lacking permission, run {self.command()} skip REASON (completed|paused|cancelled|waiting|denied) if allowed, then stop.
 For unfinished work, collect existing agent results and finish pending writes. Use tools.exec_command with a short redacted summary. No credentials, private code, raw logs or transcript. Fill all five sections and list the first next action.
-{hint}{self.command()} stage {state['request_id']}{title_arg} <<'HANDOFF_END'
+{hint}{self.command()} stage {state['request_id']}{title_arg} --recap <<'HANDOFF_END'
+DONE |
+CHECKED |
+NEXT |
+
 {sections}
 HANDOFF_END
-Review and run the returned JavaScript directly once in functions.exec. Keep the model and project. Do not retry uncertain creation. If stage was aborted before dispatch, retry only stage. Report the new link and stop."""
+Review and run the returned JavaScript directly once in functions.exec. Keep the model and project. Do not retry uncertain creation. If stage was aborted before dispatch, retry only stage. Finish with a short, redacted recap of completed work, checks and next steps plus the new link."""
         return f"""{self.footer(state)}\n本机配置已启用交接，先复核最新用户意图。本段主会话和子代理合计约 {self.totals(state)[0]} 次，最近上下文约 {s['tokens']} tokens。
 若任务已验收、用户取消/暂停、待用户决定或权限不足，切勿开新对话。若本轮允许执行命令，运行 {self.command()} skip 原因 后结束，原因仅可选 completed、paused、cancelled、waiting、denied。否则任务尚未完成时现在执行交接，别再开始新工作。收尾最小改动，先等已有子代理和写操作结束，收齐已返回的子代理消息后立即写简短摘要。若写摘要的工具明确返回 aborted before dispatch，待消息收齐后重试写摘要，不要回到原任务。创建会话的调用结果不明时严禁重试。不要压缩、换模型、复制聊天记录、伪造验证或重复派发。思考强度按当前配置处理，未开启转换时遇到 persistent 停止创建。
 用 functions.exec 的 tools.exec_command 在当前线程运行下列命令，把各标题下的空行补成真实简明的交接内容。只写相对路径、符号和摘要，不含账号、密钥、身份信息、私有源码、保密资料或未脱敏日志。按顺序写 1 至 3 条下一步。无需另写文件。
-{hint}{self.command()} stage {state['request_id']}{title_arg} <<'HANDOFF_END'
+{hint}{self.command()} stage {state['request_id']}{title_arg} --recap <<'HANDOFF_END'
+DONE |
+CHECKED |
+NEXT |
+
 {sections}
 HANDOFF_END
-stage 成功会输出用户已授权的开会话代码。检查其只使用当前线程、同一项目和模型，然后立即在 functions.exec 直接运行返回的 JS 一次，不用 eval，不要只向用户展示命令。它会调用 mcp__codex_app__create_thread 并发出首条消息。成功后向用户给出新会话链接并停止原任务；失败时说明原因和本机私有文件位置 ~/.codex/desktop-handoff/state/当前线程完整编号/HANDOFF.md，不要盲目重试、改用终端或另建重复会话。"""
+stage 成功会输出用户已授权的开会话代码。检查其只使用当前线程、同一项目和模型，然后立即在 functions.exec 直接运行返回的 JS 一次，不用 eval，不要只向用户展示命令。它会调用 mcp__codex_app__create_thread 并发出首条消息。成功后先向用户简要总结本段的完成事项、验证和遗留问题，再给出新会话链接并停止原任务；失败时说明原因和本机私有文件位置 ~/.codex/desktop-handoff/state/当前线程完整编号/HANDOFF.md，不要盲目重试、改用终端或另建重复会话。"""
 
     def followup(self, state, ready=False):
         prefix = self.footer(state) + "\n"
         if self.EN:
             instruction = ("Summary ready. Do not rewrite. Use show-open if needed. Run once only before a creation attempt."
-                           if ready else "Summary pending. Stop new work, collect agents and run stage with the five sections.")
+                           if ready else "Summary pending. Stop new work, collect agents and run stage with the three recap lines and five sections.")
             return prefix + instruction + f" Never repeat uncertain creation. To end, run {self.command()} skip REASON (completed|paused|cancelled|waiting|denied)."
         guard = (f"若任务已完成、取消、暂停、待用户决定或权限不足，运行 {self.command()} skip 原因 后结束，原因仅可选 completed、paused、cancelled、waiting、denied。"
                  "创建结果不明时不要重试。")
@@ -78,7 +92,7 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
             return (prefix + "交接摘要已写好，不要重写。仅在任务仍需继续且尚未尝试创建时，"
                     "立即核对并执行上一步返回的同项目、同模型开会话代码一次。"
                     f"若未收到代码，运行 {self.command()} show-open 只读取回代码。"+ guard)
-        return (prefix + "交接尚未写入。停止新探索，收齐子代理消息，按本轮交接指令完成五节摘要。"
+        return (prefix + "交接尚未写入。停止新探索，收齐子代理消息，按本轮交接指令完成三行展示总结和五节摘要。"
                 "若上次 stage 明确返回 aborted before dispatch，收齐消息后重试该步骤。"
                 "若文件冲突或权限异常，保留现场并报告。"+ guard)
 
@@ -90,7 +104,8 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
                                      "group_result", "archive", "before", "received_at", "requested_turn")
                 if k in state}
         keep = ("parent", "root", "cwd", "meter", "stats", "segment", "section_id", "generated_title",
-                "group_receipt", "events", "post_seen", "pre_seen", "pre_recognized", "pre_denied")
+                "group_receipt", "project_result", "project_operation", "project_pending",
+                "project_source_pending", "events", "post_seen", "pre_seen", "pre_recognized", "pre_denied")
         resumed = {k: state[k] for k in keep if k in state}
         resumed["branches"] = [*state.get("branches", []), edge]
         resumed["resumed"] = True
@@ -218,7 +233,8 @@ stage 成功会输出用户已授权的开会话代码。检查其只使用当�
             elif due:
                 if not pending:
                     state.pop("pending_intent", None)
-                    state.update(request_id=secrets.token_hex(12), phase="requested", requested_turn=turn, prompted=False, blocked=False,
+                    state.pop("visible_recap", None)
+                    state.update(request_id=secrets.token_hex(12), recap_required=True, phase="requested", requested_turn=turn, prompted=False, blocked=False,
                                  storage="private-v1", history_mode=self.OPTIONS["history_mode"], trigger_reason=reason,
                                  trigger_limit=limit, reminders=0, ready_notified=False,
                                  dispatch_aborted=False, last_prompt_round=rounds,

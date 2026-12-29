@@ -2,14 +2,15 @@
 from pathlib import Path
 import tomllib
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 CONFIG_VERSION = 1
-MODULES = ("state.py", "usage.py", "forecast.py", "checkpoint.py", "cleanup.py", "recovery.py",
+V3_MODULES = ("state.py", "usage.py", "forecast.py", "checkpoint.py", "cleanup.py", "recovery.py",
            "migration.py", "diagnostics.py", "transfer.py", "hooks.py", "messages.py", "verify.js")
+MODULES = V3_MODULES + ("projects.py", "sidebar.js")
 PROGRAMS = ("group.py", "settings.py", "handoff.py", "open.js", "archive.js", "install.py", "README.md") + MODULES
 LIMITS = {"max_rounds", "parallel_max_rounds", "max_context_tokens"}
 SCHEMA = {
-    "handoff": dict(enabled=bool, auto_create=bool, history_mode=("keep", "group", "archive"),
+    "handoff": dict(enabled=bool, auto_create=bool, history_mode=("keep", "group", "project", "archive"),
                     persistent_effort=("stop", "ultra"), max_rounds=(2, 1000000),
                     parallel_max_rounds=(1, 1000000), max_context_tokens=(1000, 100000000),
                     bind_timeout_seconds=(1, 300), reminder_interval=(1, 100), pre_tool_guard=bool),
@@ -61,7 +62,7 @@ def parse(data):
     if handoff["parallel_max_rounds"] > handoff["max_rounds"]:
         raise ValueError("parallel_max_rounds must not exceed max_rounds / 并行阈值不能超过单独阈值")
     if not handoff["auto_create"] and (handoff["history_mode"] != "keep" or handoff["pre_tool_guard"]):
-        raise ValueError("archive, group and pre_tool_guard require auto_create / 需要开启自动创建")
+        raise ValueError("archive, group, project and pre_tool_guard require auto_create / 需要开启自动创建")
     if clean["state_retention_days"] < clean["handoff_retention_days"]:
         raise ValueError("state_retention_days must cover handoff_retention_days / 状态保留期不能短于摘要")
     if cfg["agents"]["wrap_wait_seconds"] > cfg["agents"]["wait_seconds"]:

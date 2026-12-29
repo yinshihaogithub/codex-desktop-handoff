@@ -9,11 +9,20 @@ const quoteHandoff = value => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const recentHandoff = parseHandoff(await tools.mcp__codex_app__list_threads({mode:"recent",limit:50}));
 const originHandoff = [...recentHandoff.threads,...recentHandoff.pinnedThreads].find(t=>t.id===sourceHandoff);
 if (!originHandoff || originHandoff.hostId!=="local") throw Error("Cannot verify local source / 无法确认原桌面线程");
+if (originHandoff.projectId!==null && !(typeof originHandoff.projectId==="string" && originHandoff.projectId))
+  throw Error("Unknown project / 无法确认项目归属，停止创建");
+const managedRoot = __MANAGED_ROOT__;
+if (managedRoot && !originHandoff.projectId)
+  throw Error("Missing desktop project / 桌面尚未确认项目归属，请核对，禁止另建");
 let targetHandoff = {type:"projectless"};
 if (originHandoff.projectId) {
   const projects = parseHandoff(await tools.mcp__codex_app__list_projects({})).projects;
   const project = projects.find(p=>p.projectId===originHandoff.projectId && p.hostId==="local");
-  if (!project || ![project.path,...project.rootPaths].includes(originHandoff.cwd))
+  const expectedRoot = managedRoot ?? originHandoff.cwd;
+  if (!project || project.path!==expectedRoot || !Array.isArray(project.rootPaths)
+      || (project.rootPaths.length && !project.rootPaths.includes(expectedRoot))
+      || (managedRoot && originHandoff.cwd!==managedRoot
+          && (project.rootPaths.length!==1 || project.rootPaths[0]!==managedRoot)))
     throw Error("Project root mismatch / 原目录不是已确认的本地项目根目录，停止跨工作区交接");
   targetHandoff = {type:"project", projectId:project.projectId, environment:{type:"local"}};
 }
@@ -77,6 +86,15 @@ if (!actualHandoff?.reasoningEffort || !actualHandoff?.model || !actualHandoff?.
 if (actualHandoff?.id!==childHandoff || actualHandoff.hostId!=="local" ||
     actualHandoff.model!==jobHandoff.model || actualHandoff.reasoningEffort!==thinkingHandoff)
   throw Error("Created but model or effort unverified. Do not recreate. / 新会话已创建，但模型或思考强度未核实，保留旧会话。不要重复创建。codex://threads/"+childHandoff);
+// 创建响应可能只包含会话编号。项目会话必须在桌面列表中再次读回归属。
+if (originHandoff.projectId || actualHandoff.projectId!==null) {
+  const recent = parseHandoff(await tools.mcp__codex_app__list_threads({mode:"recent",limit:50}));
+  const rows = [...recent.threads,...recent.pinnedThreads];
+  const matches = id => rows.some(t=>t.id===id && t.hostId==="local" && t.projectId===originHandoff.projectId);
+  if (!matches(sourceHandoff) || !matches(childHandoff) ||
+      (actualHandoff.projectId!==undefined && actualHandoff.projectId!==originHandoff.projectId))
+    throw Error("Created but project unverified. Do not recreate. / 已创建但项目归属未核实，禁止重建。codex://threads/"+childHandoff);
+}
 const boundHandoff = await tools.exec_command({cmd:helperHandoff+" bind "+attemptHandoff+" "+childHandoff});
 if (boundHandoff.exit_code!==0) throw Error("Binding unconfirmed. Do not recreate. / 已创建但未确认接手编号，保留旧会话，勿重复创建。codex://threads/"+childHandoff);
 text({newThread:childHandoff, thinking:thinkingHandoff, note:noteHandoff, link:"codex://threads/"+childHandoff});

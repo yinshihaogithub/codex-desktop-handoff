@@ -192,8 +192,9 @@ def read_meta():
     require(meta["command"] == COMMAND, "Use the same Python executable as the original installation / 请使用安装时的 Python")
     names = set(meta["programs"])
     previous_files = set(FILES) - set(SETTINGS["MODULES"])
+    version_three = previous_files | set(SETTINGS["V3_MODULES"])
     old = previous_files - {"group.py"}
-    require(names in (set(FILES), previous_files, old, old - {"settings.py"}, old - {"settings.py", "archive.js"}),
+    require(names in (set(FILES), version_three, previous_files, old, old - {"settings.py"}, old - {"settings.py", "archive.js"}),
             "Unknown installation format / 安装清单格式未知")
     for name, digest in meta["programs"].items():
         require(fingerprint(blob(TARGET / name)) == digest, "Installed file changed / 已安装文件有变化 " + name)

@@ -59,6 +59,11 @@ class Handoff(unittest.TestCase):
         self.add("token_usage_record", usage={"total_tokens": 180000})
         return self.h.hook(self.evt)
 
+    recap = "DONE | 模拟开发\nCHECKED | 尚未验证\nNEXT | 执行回归\n\n".encode()
+
+    def stage(self, body, *args):
+        return self.h.stage(self.recap + body, *args, recap=True)
+
     def claim(self):
         return self.h.claim("same-model", str(self.root), self.h.load(self.h.current()).get("request_id", "legacy"))
 
@@ -391,8 +396,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.h.load(self.key)["trigger_reason"], "review")
         self.assertNotEqual(self.h.load(self.key)["request_id"], old)
         with self.assertRaises(self.h.Refuse):
-            self.h.stage(self.body)
-        self.h.stage(self.body, self.h.load(self.key)["request_id"])
+            self.stage(self.body)
+        self.stage(self.body, self.h.load(self.key)["request_id"])
         with self.assertRaises(self.h.Refuse):
             self.h.claim("same-model", str(self.root), old)
 
@@ -441,7 +446,7 @@ class Handoff(unittest.TestCase):
             self.assertEqual(self.h.hook(self.evt), {})
         self.assertEqual(self.h.load(self.key)["reminders"], 2)
         self.assertFalse(self.doc.exists())
-        js = self.h.stage(self.body)
+        js = self.stage(self.body)
         state = self.h.load(self.key)
         self.assertEqual(self.h.show_open(), js)
         self.assertEqual(self.h.load(self.key), state)
@@ -466,7 +471,7 @@ class Handoff(unittest.TestCase):
         for n in range(1, 11):
             self.record(self.log, self.key, "extra"+str(n))
             self.assertEqual(bool(self.h.hook(self.evt)), n in (3, 6, 9))
-        self.h.stage(self.body)
+        self.stage(self.body)
         subprocess.run([sys.executable, "-IS", str(self.base / "handoff.py"), "skip", "completed"],
                        check=True, stdout=subprocess.DEVNULL)
         self.assertEqual(self.h.hook(self.evt), {})
@@ -480,7 +485,7 @@ class Handoff(unittest.TestCase):
         self.assertIn("stage", self.trigger()["hookSpecificOutput"]["additionalContext"])
         with self.assertRaises(self.h.Refuse):
             self.h.show_open()
-        self.h.stage(self.body)
+        self.stage(self.body)
         flag = self.base / "PAUSED"
         flag.touch()
         self.assertEqual(self.h.hook(self.evt), {})
@@ -598,7 +603,7 @@ class Handoff(unittest.TestCase):
             self.h.store(self.key, {"parent": parent})
         self.assertIn("第 3 段会话", self.h.hook(self.evt)["hookSpecificOutput"]["additionalContext"])
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.assertEqual(self.claim()["next_segment"],4)
         key = self.bind()
         os.environ["CODEX_THREAD_ID"] = key
@@ -658,7 +663,7 @@ class Handoff(unittest.TestCase):
                 self.add("session_meta", **meta)
                 self.evt.update(session_id=key, transcript_path=str(self.log))
                 self.assertIn("hookSpecificOutput", self.trigger())
-                self.h.stage(self.body)
+                self.stage(self.body)
                 self.assertEqual(self.claim()["model"], "same-model")
                 os.environ["CODEX_THREAD_ID"] = self.bind()
                 self.assertIn(self.body.decode(), self.h.receive(key, self.h.load(key)["ticket"]))
@@ -667,13 +672,13 @@ class Handoff(unittest.TestCase):
     def test_missing_model_still_blocks_claim(self):
         self.evt.pop("model")
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         with self.assertRaises(self.h.Refuse):
             self.claim()
 
     def test_origin_mismatch_does_not_consume_claim(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         for model, cwd in (("other", str(self.root)), ("same-model", "/different")):
             with self.assertRaises(self.h.Refuse):
                 self.h.claim(model, cwd, self.h.load(self.key)["request_id"])
@@ -682,7 +687,7 @@ class Handoff(unittest.TestCase):
 
     def test_bind_and_receive_only_once(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.claim()
         ticket = self.h.load(self.key)["ticket"]
         with self.assertRaises(self.h.Refuse):
@@ -707,7 +712,7 @@ class Handoff(unittest.TestCase):
 
     def test_receive_waits_for_creation_result(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.claim()
         child = str(uuid4())
         attempt = self.dispatch()
@@ -723,7 +728,7 @@ class Handoff(unittest.TestCase):
 
     def test_receive_requires_creation_result(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.claim()
         self.dispatch()
         os.environ["CODEX_THREAD_ID"] = str(uuid4())
@@ -735,14 +740,14 @@ class Handoff(unittest.TestCase):
 
     def test_no_early_write_or_sensitive_doc(self):
         with self.assertRaises(self.h.Refuse):
-            self.h.stage(self.body)
+            self.stage(self.body)
         self.trigger()
         for content in (b"", self.body[:-16], self.body + b"\n-----BEGIN PRIVATE KEY-----",
                         self.body + b"\nAuthorization: Bearer " + b"x" * 20,
                         self.body + b"\npassword=" + b"x" * 13, self.body + b"X"*33000,
                         self.body.replace("真实摘要。".encode(), b""), self.body+b"\n## extra\nmore"):
             with self.assertRaises((self.h.Refuse, ValueError)):
-                self.h.stage(content)
+                self.stage(content)
         self.assertFalse(self.doc.exists())
 
     def test_round_trip(self):
@@ -750,7 +755,7 @@ class Handoff(unittest.TestCase):
         self.doc.parent.parent.chmod(0o700)
         self.doc.write_text("previous")
         self.trigger()
-        js = self.h.stage(self.body)
+        js = self.stage(self.body)
         self.assertIn("mcp__codex_app__create_thread", js)
         self.assertNotIn("__COMMAND__", js)
         self.assertIn(" bind ", js)
@@ -758,7 +763,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.doc.stat().st_mode & 0o777, 0o600)
         job = self.claim()
         self.assertEqual(job["model"], "same-model")
-        self.assertTrue(job["prompt"].startswith("阅读 HANDOFF.md 继续执行"))
+        self.assertTrue(job["prompt"].startswith("**[上段总结]"))
+        self.assertIn("阅读 HANDOFF.md 继续执行", job["prompt"])
         self.assertNotIn("真实摘要", job["prompt"])
         self.assertEqual(self.h.hook(dict(self.evt, hook_event_name="Stop")), {})
         with self.assertRaises(self.h.Refuse):
@@ -779,7 +785,7 @@ class Handoff(unittest.TestCase):
 
     def prepare_archive(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         job = self.claim()
         self.assertIn("mcp__codex_app__set_thread_archived", job["prompt"])
         self.assertNotIn("__SOURCE__", job["prompt"])
@@ -866,14 +872,14 @@ class Handoff(unittest.TestCase):
 
     def test_concurrent_claim(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         cmd = [sys.executable, "-IS", str(self.base / "handoff.py"), "claim-v3", "same-model", str(self.root), self.h.load(self.key)["request_id"]]
         procs = [subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(5)]
         self.assertEqual(sorted(p.wait(timeout=8) for p in procs), [0,1,1,1,1])
 
     def test_desktop_created_thread_requires_receipt(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.claim()
         child = self.bind()
         os.environ["CODEX_THREAD_ID"] = child
@@ -887,7 +893,7 @@ class Handoff(unittest.TestCase):
         self.assertIn("hookSpecificOutput", self.h.hook(self.evt))
         self.assertEqual(self.h.load(child)["root"], str(self.root))
         self.assertEqual(self.h.load(child)["cwd"], str(self.home))
-        self.h.stage(self.body + b"\ncontinued")
+        self.stage(self.body + b"\ncontinued")
         self.assertTrue((self.base / "state" / child / "HANDOFF.md").read_text().endswith("continued"))
         self.assertEqual(self.doc.read_bytes(), self.body)
         self.assertFalse((self.root / "HANDOFF.md").exists())
@@ -897,12 +903,12 @@ class Handoff(unittest.TestCase):
         self.trigger()
         self.doc.write_text("others")
         with self.assertRaises(self.h.Refuse):
-            self.h.stage(self.body)
+            self.stage(self.body)
         self.assertEqual(self.doc.read_text(), "others")
 
     def test_tamper_after_claim(self):
         self.trigger()
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.claim()
         os.environ["CODEX_THREAD_ID"] = self.bind()
         self.doc.write_text("changed")
@@ -915,7 +921,7 @@ class Handoff(unittest.TestCase):
         self.doc.symlink_to(self.cfg)
         self.assertIn("systemMessage", self.trigger())
         with self.assertRaises(self.h.Refuse):
-            self.h.stage(self.body)
+            self.stage(self.body)
         self.assertIn("model_provider", self.cfg.read_text())
 
     def test_pause_and_skip(self):
@@ -964,11 +970,12 @@ class Handoff(unittest.TestCase):
         self.record(Path(event["transcript_path"]), other, "b", 180000, session=other)
         self.h.hook(dict(event, hook_event_name="PostToolUse"))
         bodies = {self.key: self.body + b"A", other: self.body + b"B"}
-        procs = {k: subprocess.Popen([sys.executable, "-IS", str(self.base / "handoff.py"), "stage"],
+        procs = {k: subprocess.Popen([sys.executable, "-IS", str(self.base / "handoff.py"), "stage",
+                                  self.h.load(k)["request_id"], "--recap"],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     env=dict(os.environ, CODEX_THREAD_ID=k)) for k in bodies}
         for k, proc in procs.items():
-            proc.stdin.write(bodies[k])
+            proc.stdin.write(self.recap + bodies[k])
             proc.stdin.close()
         for k, proc in procs.items():
             self.assertEqual(proc.wait(timeout=8), 0)
@@ -1004,10 +1011,11 @@ class Handoff(unittest.TestCase):
         legacy.write_bytes(self.body)
         state = self.h.load(self.key)
         del state["storage"]
+        del state["recap_required"]
         state.update(phase="ready", before=self.h.digest(legacy))
         self.h.store(self.key, state)
         with self.assertRaises(self.h.Refuse):
-            self.h.stage(self.body + b"changed")
+            self.stage(self.body + b"changed")
         self.assertIn("create_thread", self.h.show_open())
         self.claim()
         child = self.bind()
@@ -1027,9 +1035,10 @@ class Handoff(unittest.TestCase):
         legacy.write_text("manual notes")
         state = self.h.load(self.key)
         del state["storage"]
+        del state["recap_required"]
         state["before"] = self.h.digest(legacy)
         self.h.store(self.key, state)
-        self.h.stage(self.body)
+        self.stage(self.body)
         self.assertEqual(self.doc.read_bytes(), self.body)
         self.assertEqual(legacy.read_text(), "manual notes")
 
@@ -1156,7 +1165,7 @@ class Handoff(unittest.TestCase):
         self.h.checkpoint(self.body)
         if ready:
             self.trigger()
-            self.h.stage(self.body + b"latest")
+            self.stage(self.body + b"latest")
         self.add("event_msg", type="task_complete", turn_id=self.evt["turn_id"],
                  error={"message": "SYNTHETIC_PRIVATE_ERROR"}, last_agent_message="SYNTHETIC_PRIVATE_BODY")
 

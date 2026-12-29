@@ -77,7 +77,8 @@ class Cleanup:
         record = self.STATE / (key + ".json")
         original = self.read_owned(record)
         state = json.loads(original)
-        if state.get("compacted_at") or state.get("branches"):
+        if (state.get("compacted_at") or state.get("branches") or state.get("project_operation")
+                or state.get("project_result") or state.get("project_pending") or state.get("project_source_pending")):
             return
         folder = self.STATE / key
         confirmed = self.archived_since(key, state)

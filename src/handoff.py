@@ -17,13 +17,14 @@ from forecast import Forecast
 from hooks import Hooks
 from recovery import Recovery
 from transfer import Transfer
+from projects import Projects
 from diagnostics import Diagnostics
 from messages import localize
 import settings
 sys.path.pop(0)
 
 
-class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Recovery, Cleanup, Diagnostics):
+class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Projects, Recovery, Cleanup, Diagnostics):
     """每个命令使用独立的安装目录和已验证配置。"""
     Refuse = Refuse
     current = staticmethod(current)
@@ -90,6 +91,7 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Recovery, Cle
                 state = self.load(key)
                 turn = state.get("observed_turn") or state.get("requested_turn")
                 check(turn and state.get("phase") in (None, "requested", "ready"), "当前没有待交接任务")
+                state.pop("visible_recap", None)
                 state.update(phase="skipped", skipped_turn=turn, skip_reason=args[1], skip_ack=False,
                              pending_intent=args[1] in ("paused", "waiting", "denied") and bool(state.get("requested_turn")))
                 self.store(key, state)
@@ -115,6 +117,11 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Recovery, Cle
             else:
                 rows = self.chain(key)
                 print(encode(rows) if as_json else self.tree(rows) if args[0] == "chain" else self.dashboard(rows))
+        elif len(args) in (3, 4) and args[0] == "project-chain":
+            check(len(args) == 3 or args[3] == "--apply", "参数错误")
+            print(encode(self.project_chain(args[1], args[2], apply=len(args) == 4)))
+        elif len(args) == 2 and args[0] == "show-sidebar":
+            print(self.sidebar_code([r["thread"] for r in self.chain(args[1])]))
         elif len(args) in (3, 4) and args[0] == "group-repair":
             check(len(args) == 3 or args[3] == "--apply", "参数错误")
             result = self.grouping(args[1], args[2], repair=True, preview=len(args) == 3)
@@ -123,8 +130,11 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Recovery, Cle
                 raise SystemExit(1)
         elif args == ["show-open"]:
             print(self.show_open())
-        elif args and args[0] == "stage" and len(args) in (1, 2, 3):
-            print(self.stage(sys.stdin.buffer.read(MAX_DOC + 1), *args[1:]))
+        elif args and args[0] == "stage":
+            recap = args[-1] == "--recap"
+            params = args[1:-1] if recap else args[1:]
+            check(len(params) <= 2 and (not recap or params), "Invalid stage arguments / 摘要参数错误")
+            print(self.stage(sys.stdin.buffer.read(MAX_DOC + (1280 if recap else 0) + 1), *params, recap=recap))
         elif len(args) == 4 and args[0] == "claim-v3":
             print(encode(self.claim(*args[1:])))
         elif len(args) == 3 and args[0] in ("dispatch", "created", "bind"):
@@ -184,6 +194,9 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Recovery, Cle
                               group_receipt=state.get("group_receipt"),
                               trigger_reason=state.get("trigger_reason") if state.get("phase") in
                                   ("requested", "ready", "claimed", "received") else None,
+                              project_result=state.get("project_result"),
+                              project_pending=bool(state.get("project_pending") or state.get("project_source_pending")),
+                              project_inflight=state.get("project_operation", {}).get("inflight"),
                               forecast=self.forecast(state, time.time()), notices=state.get("notices", []),
                               checkpoint={k: v for k, v in state.get("checkpoint", {}).items()
                                           if k in ("rounds", "reason", "saved_at")} or None,
@@ -197,7 +210,7 @@ class Handoff(State, Usage, Checkpoint, Forecast, Hooks, Transfer, Recovery, Cle
                 (self.BASE / "PAUSED").unlink(missing_ok=True)
             print(localize("自动交接已启用", self.EN))
         else:
-            raise Refuse("Commands / 可用命令 status diagnose chain dashboard group-scan group-repair release show-verify recheck cleanup-preview cleanup-status monitor watch preview recover checkpoint pause resume")
+            raise Refuse("Commands / 可用命令 status diagnose chain dashboard project-chain show-sidebar group-scan group-repair release show-verify recheck cleanup-preview cleanup-status monitor watch preview recover checkpoint pause resume")
 
 
 try:

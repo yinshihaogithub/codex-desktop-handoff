@@ -3,7 +3,7 @@
 - User-level command hooks read local desktop session logs and the thread index. The helper stores usage metadata, hashed response IDs, paths, turn relationships, timing, counters and user-reviewed handoff settings. It does not need an API key. No telemetry or standalone network client is included.
 - The assistant writes summaries to private per-thread files under `desktop-handoff/state/`. The receiving assistant reads the summary into its model context. The desktop app and its configured model provider handle that context and normal tool output. Creating a thread can incur model usage.
 - Do not include transcripts, personal information, customer data, credentials, code or raw logs in summaries. Pattern checks are incomplete. Permissions are not disk encryption. Backups of user settings can contain confidential values.
-- Installation changes user hooks and trust records. The execution scope covers local desktop projects using the same Codex home. The pre-tool guard, automated thread creation, grouping, archiving, effort conversion and cleanup require explicitly selected options.
+- Installation changes user hooks and trust records. The execution scope covers local desktop projects using the same Codex home. The pre-tool guard, automated thread creation, project assignment, grouping, archiving, effort conversion and cleanup require explicitly selected options.
 - Uninstall preserves private state in a backup. Inspect local paths yourself before removing them. Never attach a Codex home, backup, checkpoint, raw doctor transcript with paths or session database to a public issue.
 
 交接摘要会进入接手模型的上下文。请核对桌面端当前模型服务商，涉及敏感项目时先暂停。安装备份可能含有私密配置。自动清理不碰原始聊天记录、项目文件和卸载留档。发现清理异常时先暂停，再检查本地记录。
@@ -17,5 +17,8 @@ In group mode, the local helper stores a short topic, generated title, section i
 
 异常核验需要读取指定接手方的交接指令，可能进入模型上下文。面板、诊断、分组回执及核验脚本仅供本机使用。旧分支摘要可能长期保留，使用共享设备时请单独检查。
 
-The private grouping receipt includes the verified sidebar section name for display. The receiving assistant is asked to show a redacted recap in chat.
-接手会话会收到先展示脱敏总结的提示，私有回执同时记录用于展示的分组名称。
+The first message includes the previous chat link and three separately authored recap lines. These are visible to anyone who can view that chat and may appear in previews. They are temporarily stored in private state until dispatch. Rejected, interrupted or older workflows can leave local records. Checks for likely identifiers, paths and secrets are incomplete. The full handoff is never used to fill missing recap lines.
+
+In project mode the local app-server reads project and chat metadata, can create a project with the original directory as its root and can assign chats to it. The desktop controls project visibility, workspace access and synchronization. The helper keeps operation IDs, project receipts and pending member IDs locally. The read-only sidebar script requests recent and pinned chats plus the project list. It returns aggregate counts, view mode and the matching project label. Treat these outputs as private.
+
+三行总结和上一段链接会随新会话首条消息发送，可能出现在聊天预览中。请单独脱敏，切勿复制五节正文。项目模式可能将原目录、项目名称和会话归属展示给使用同一桌面端的人。工具只向本机接口写入项目资料和归属，保留已有会话的工作目录。分区回执还可能包含分区名。暂停不会删除已保存的资料。

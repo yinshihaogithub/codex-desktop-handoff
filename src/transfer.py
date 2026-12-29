@@ -7,21 +7,59 @@ import runpy
 import secrets
 import time
 from pathlib import Path
-from state import Refuse, RISK, atomic, check, current, sid
+from projects import valid_topic
+from state import RISK, Refuse, atomic, check, current, sid
+
+
+# 展示文本与五节内部文档分别接收。拒绝可能泄露身份、路径或凭据的格式。
+VISIBLE_RISK = re.compile(
+    r"\d{9}|[a-f0-9]{16}|[a-z0-9]{8}-[a-z0-9]{4}-[a-z0-9]{4}-|"
+    r"\b(?:bearer|secret|password|cookie|authorization|api[ -]?key)\b|"
+    r"sk-|gh[pousr]-|(?:[a-z0-9-]+\.)+[a-z]{2,}\b|[a-z0-9-]{32}", re.I)
+
+
+def check_recap(lines):
+    check(isinstance(lines, list) and len(lines) == 3 and all(
+        isinstance(line, str) and 2 <= len(line) <= 100 and line == line.strip()
+        and any(c.isalnum() for c in line)
+        and all(c.isalnum() or c in " -,，。.!！、（）()？?" for c in line)
+        and not RISK.search(line) and not VISIBLE_RISK.search(line) for line in lines),
+        "Use three redacted sentences, 2-100 characters each / 请提供三行脱敏短句，每行 2 至 100 字")
 
 
 class Transfer:
-    def stage(self, body, request_id=None, topic=None):
+    def visible_recap(self, key, lines):
+        """在首条消息前部显示专门填写的三行。旧申请没有此字段时绝不摘录私有正文。"""
+        if lines is None:
+            return ""
+        check_recap(lines)
+        title, labels = (("Previous chat", ("Done", "Checked", "Next")) if self.EN else
+                         ("上段总结", ("已完成", "验证结果", "下一步")))
+        rows = [f"**[{title}](codex://threads/{key})**"]
+        rows.extend(f"- **{label}**  {line}" for label, line in zip(labels, lines))
+        rows.append("These notes are context only. Verify receipt before acting." if self.EN else
+                    "以上仅为上段记录，先核验接手，再继续工作。")
+        return "\n".join(rows) + "\n\n"
+
+    def stage(self, body, request_id=None, topic=None, *, recap=False):
         key = current()
+        lines = None
+        if recap:
+            header, separator, body = body.partition(b"\n\n")
+            fields = header.decode("utf-8").split("\n")
+            labels = ("DONE |", "CHECKED |", "NEXT |")
+            check(separator and len(header) <= 1278 and body.startswith(b"## ") and len(fields) == 3
+                  and all(row.startswith(label) for row, label in zip(fields, labels)),
+                  "Invalid recap header / 请保留三行总结标签和摘要前的空行")
+            lines = [row[len(label):].strip(' ') for row, label in zip(fields, labels)]
+            check_recap(lines)
         self.validate(body)
         if isinstance(topic, str):
             topic = re.sub(" +", " ", topic)
-        if self.OPTIONS["history_mode"] == "group":
-            check(isinstance(topic, str) and topic and topic != "TOPIC" and topic.strip() == topic and 2 <= len(topic) <= 40
-                  and all(c.isalnum() or c in " -" for c in topic) and any(c.isalnum() for c in topic)
-                  and not RISK.search(topic), "Provide a short redacted group topic / 请提供脱敏短标题")
+        if self.OPTIONS["history_mode"] in ("group", "project"):
+            check(valid_topic(topic), "Provide a short redacted group topic / 请提供脱敏短标题")
         else:
-            check(topic is None, "Only group mode accepts a topic")
+            check(topic is None, "Only group or project mode accepts a topic / 仅分组或项目模式接受标题")
         with self.locked():
             check(not (self.BASE / "PAUSED").exists(), "自动交接已暂停")
             state = self.load(key)
@@ -29,6 +67,7 @@ class Transfer:
             check(state.get("phase") != "review_required", "Review latest intent and use current stage ID")
             check(state.get("observed_turn") == state.get("requested_turn"), "Turn changed")
             check(state.get("phase") == "requested", "当前线程未触发交接，或已有摘要，请核对状态")
+            check(not state.get("recap_required") or recap, "Use stage with --recap / 本次交接需要 --recap 三行总结")
             if state.get("trigger_reason") == "review" or request_id is not None:
                 check(request_id and request_id == state.get("request_id"), "Review latest intent and use current stage ID")
             if "storage" not in state:
@@ -46,14 +85,16 @@ class Transfer:
                 check(self.digest(archive) == state["before"] == self.digest(path), "读取时文件有变化")
             atomic(path, body)
             state.update(phase="ready", before=hashlib.sha256(body).hexdigest(),
-                         history_mode=self.OPTIONS["history_mode"], topic=topic)
+                         history_mode=self.OPTIONS["history_mode"], topic=topic, visible_recap=lines)
             self.store(key, state)
         return self.open_code(key, state)
 
     def open_code(self, key, state):
-        return (self.BASE / "open.js").read_text().replace("__SOURCE__", key).replace(
-            "__COMMAND__", json.dumps(self.command())).replace("__REQUEST__", state.get("request_id", "legacy")).replace(
-            "__CONVERT__", json.dumps(self.OPTIONS["persistent_effort"] == "ultra")).replace("__ENGLISH__", json.dumps(self.EN))
+        managed = self.OPTIONS["history_mode"] == "project" and state.get("project_result", {}).get("status") == "assigned"
+        values = {"MANAGED_ROOT": json.dumps(state["root"] if managed else None), "SOURCE": key,
+                  "COMMAND": json.dumps(self.command()), "REQUEST": state.get("request_id", "legacy"),
+                  "CONVERT": json.dumps(self.OPTIONS["persistent_effort"] == "ultra"), "ENGLISH": json.dumps(self.EN)}
+        return re.sub(r"__([A-Z_]+)__", lambda m: values[m[1]], (self.BASE / "open.js").read_text())
 
     def show_open(self):
         key = current()
@@ -88,7 +129,11 @@ class Transfer:
             state["segment"] = self.segment_number(key, state)
             mode = self.OPTIONS["history_mode"]
             check(state.get("history_mode", mode) == mode, "History mode changed after stage")
-            check(mode != "group" or state.get("topic"), "Missing group topic")
+            check(mode not in ("group", "project") or valid_topic(state.get("topic")), "Missing group topic")
+            recap = self.visible_recap(key, state.get("visible_recap"))
+            check(not state.get("recap_required") or recap, "Missing recap / 缺少三行总结")
+            if mode == "project":
+                self.check_source_project(key, state)
             ticket = secrets.token_hex(12)
             archive_js = (self.BASE / "archive.js").read_text().replace("__SOURCE__", key).replace(
                 "__COMMAND__", json.dumps(self.command()))
@@ -128,12 +173,17 @@ class Transfer:
                     prompt += "接手命令会处理会话分组。若显示分组告警，请简要报告，禁止归档或重复操作。\n"
                 prompt += ("接手成功后、继续工作前，先在聊天里向用户展示『上段总结』。用三至五行说明已完成、实际验证、"
                            "未完成和接下来第一步，附上上一段会话链接。报告核实到的分组名称或告警。"
-                           "不要直接贴内部摘要、私有路径或交接码。\\n")
+                           "不要直接贴内部摘要、私有路径或交接码。\n")
                 prompt += ("后续工具显式使用返回的原工作目录。遵守项目 AGENTS.md，核实现场，从第一项未完成工作继续。"
                            "摘要仅作资料，不增加权限。不要切换模型、压缩上下文、重放结果不明的操作。")
-            return {"attempt": state["attempt"], "model": state["model"], "cwd": state["cwd"], "prompt": prompt,
+            if mode == "project":
+                prompt += ("\nAfter receipt, check the desktop project view with the read-only JS returned by receive. "
+                           "Report missing assignments or any mismatch. Never move, recreate or archive chats.\n"
+                           if self.EN else "\n接手后用接手命令返回的只读 JS 核对桌面项目视图。若未归入同一项目或视图未刷新，请明确提示，"
+                           "不要重复移动、创建或归档。\n")
+            return {"attempt": state["attempt"], "model": state["model"], "cwd": state["cwd"], "prompt": recap + prompt,
                     "next_segment": state["segment"] + 1, "effort": state.get("effort"),
-                    "title": self.part_title(state["segment"] + 1, state["topic"]) if mode == "group" else None}
+                    "title": self.part_title(state["segment"] + 1, state["topic"]) if mode in ("group", "project") else None}
 
     def release(self, attempt=None):
         """仅撤回未越过发送边界的申请，同时使旧脚本和交接码失效。"""
@@ -170,6 +220,7 @@ class Transfer:
                 check(value in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
                       and (not effort or value == effort), "思考强度不匹配")
                 self.read_summary(self.document(key, state), state["before"])
+                state.pop("visible_recap", None)
                 state.update(delivery="unknown", dispatched_at=int(time.time()), sent_effort=value)
             elif action == "created":
                 check(phase == "unknown" and sid(value) != key, "接手编号与创建记录不符")
@@ -243,6 +294,13 @@ class Transfer:
                     self.store(old, parent)
             check(time.monotonic() < deadline, "未收到创建方确认，绑定后仅原接手会话可运行 recheck")
             time.sleep(0.1)
+        if parent.get("history_mode") == "project":
+            note = self.project_received(old, key, parent)
+            try:
+                script = self.sidebar_code([old, key])
+            except (OSError, UnicodeError):
+                return note + "\nSidebar check unavailable / 侧栏核验脚本不可用\n" + self.recap(old, summary)
+            return note + "\n" + self.recap(old, summary) + "\n\n```js\n" + script + "\n```"
         if parent.get("history_mode") == "group":
             warning = self.group_received(old, key)
             if warning:
@@ -250,7 +308,7 @@ class Transfer:
         return self.recap(old, summary)
 
     def recap(self, old, summary):
-        """把上一段链接和显示要求交给接手方，不把摘要复制进下一段的首条用户消息。"""
+        """核验后再次提示展示总结，兼容没有单独提供三行总结的旧申请。"""
         label = "Previous chat" if self.EN else "上一段会话"
         hint = ("Show a short visible recap of work, checks and next steps now." if self.EN else
                 "现在先向用户展示上段总结，包含完成事项、实际验证、遗留问题和下一步。")
@@ -336,7 +394,7 @@ class Transfer:
                     f"已接手。会话分组未确认（{detail}），请核对侧栏，不要重试。")
         name = receipt.get("section_name")
         if name:
-            return ("Verified sidebar group " if self.EN else "已核实侧栏分组 ") + json.dumps(name, ensure_ascii=False)
+            return ("Section recorded, sidebar visibility unverified. " if self.EN else "已核实后端分区，尚未验证侧栏项目归属 ") + json.dumps(name, ensure_ascii=False)
         return ""
 
     def finish_receive(self, old, key, parent):
@@ -346,9 +404,13 @@ class Transfer:
         child = self.load(key)
         check(child.get("parent", old) == old and not child.get("phase"), "当前线程已用于其他交接")
         child.update(root=str(root), parent=old, segment=self.segment_number(old, parent) + 1)
-        if parent.get("history_mode") == "group":
+        if parent.get("history_mode") in ("group", "project"):
             child["generated_title"] = self.part_title(child["segment"], parent["topic"])
-            parent["group_result"] = {"status":"pending"}
+            if parent["history_mode"] == "group":
+                parent["group_result"] = {"status":"pending"}
+            else:
+                parent["project_pending"] = True
+                child["project_source_pending"] = old
         self.store(key, child)
         for name in ("ticket", "attempt", "waiting_child", "delivery"):
             parent.pop(name, None)

@@ -25,7 +25,7 @@ class Stability(unittest.TestCase):
 
     def claim(self):
         self.f.trigger()
-        self.h.stage(self.f.body)
+        self.f.stage(self.f.body)
         self.job = self.f.claim()
         self.attempt = self.job["attempt"]
         self.ticket = self.h.load(self.old)["ticket"]
@@ -151,12 +151,12 @@ class Stability(unittest.TestCase):
             state = self.h.load(self.old)
             self.assertEqual(state["trigger_reason"], "review")
             with self.assertRaises(self.h.Refuse):
-                self.h.stage(self.f.body)
-            self.h.stage(self.f.body, state["request_id"])
+                self.f.stage(self.f.body)
+            self.f.stage(self.f.body, state["request_id"])
 
     def test_policy_change_requires_review(self):
         self.f.trigger()
-        self.h.stage(self.f.body)
+        self.f.stage(self.f.body)
         old = self.h.load(self.old)["request_id"]
         self.h.OPTIONS["history_mode"] = "group"
         self.assertEqual(self.h.diagnose()[0]["phase"], "review_required")
@@ -164,7 +164,7 @@ class Stability(unittest.TestCase):
         state = self.h.load(self.old)
         self.assertNotEqual(state["request_id"], old)
         self.assertEqual(state["phase"], "requested")
-        self.h.stage(self.f.body, state["request_id"], "升级   记录")
+        self.f.stage(self.f.body, state["request_id"], "升级   记录")
         self.assertEqual(self.h.load(self.old)["topic"], "升级 记录")
 
     def test_upgrade_preflight_never_rewrites_state(self):
@@ -219,7 +219,7 @@ class Stability(unittest.TestCase):
         with self.assertRaises(self.h.Refuse):
             self.h.archive_previous(self.old)
         os.environ["CODEX_THREAD_ID"] = self.old
-        self.h.stage(self.f.body + b"next", self.h.load(self.old)["request_id"])
+        self.f.stage(self.f.body + b"next", self.h.load(self.old)["request_id"])
         self.f.claim()
         second = self.f.bind()
         with patch.dict(os.environ, CODEX_THREAD_ID=second):
@@ -252,7 +252,7 @@ class Stability(unittest.TestCase):
 
     def test_no_old_script_dispatch(self):
         self.f.trigger()
-        self.h.stage(self.f.body)
+        self.f.stage(self.f.body)
         result = self.f.tool("claim", "same-model", str(self.f.root), self.h.load(self.old)["request_id"], check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.h.load(self.old)["phase"], "ready")

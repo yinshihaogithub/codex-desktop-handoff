@@ -189,17 +189,17 @@ class Receive(unittest.TestCase):
     def test_topic_validation(self):
         for topic in [None, "", "TOPIC", "x"*41, "正文\n换行", "a/b", "12345678901 "]:
             with self.assertRaises(self.h.Refuse):
-                self.h.stage(self.f.body, self.req, topic)
+                self.f.stage(self.f.body, self.req, topic)
         self.assertEqual(self.h.load(self.old)["phase"], "requested")
 
     def test_changed_policy(self):
-        self.h.stage(self.f.body, self.req, "任务分组")
+        self.f.stage(self.f.body, self.req, "任务分组")
         self.h.OPTIONS["history_mode"] = "archive"
         with self.assertRaises(self.h.Refuse):
             self.f.claim()
 
     def do_receive(self, fail):
-        self.h.stage(self.f.body, self.req, "任务分组")
+        self.f.stage(self.f.body, self.req, "任务分组")
         job = self.f.claim()
         self.assertEqual(job["title"], "【第2段】任务分组")
         self.assertNotIn("archive-check", job["prompt"])
@@ -227,13 +227,13 @@ class Receive(unittest.TestCase):
         self.assertEqual(parent["group_result"],new["group_receipt"])
         self.assertEqual(new["group_receipt"]["status"],"unconfirmed" if fail else "confirmed")
         if not fail:
-            self.assertIn("已核实侧栏分组", received)
+            self.assertIn("已核实后端分区", received)
             self.assertIn(desk.group["name"], received)
             self.assertEqual(new["section_id"],desk.group["id"])
             self.assertEqual(new["generated_title"],job["title"])
 
     def test_group_repair_and_scan_are_pair_scoped(self):
-        self.h.stage(self.f.body, self.req, "分组恢复")
+        self.f.stage(self.f.body, self.req, "分组恢复")
         self.f.claim()
         child = self.f.bind()
         os.environ["CODEX_THREAD_ID"] = child

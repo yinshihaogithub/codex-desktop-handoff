@@ -38,6 +38,10 @@ with tempfile.TemporaryDirectory() as tmp:
     grouping = run("upgrade","--config","examples/group.zh-CN.toml","--accept-hooks")
     assert grouping["settings"]["handoff"]["history_mode"] == "group"
     assert run("doctor")["options"]["history_mode"] == "group"
+    (target/"PAUSED").touch(mode=0o600)
+    project = run("upgrade","--config","examples/project.zh-CN.toml","--accept-hooks")
+    assert project["settings"]["handoff"]["history_mode"] == "project"
+    assert run("verify")["paused"] and (target/"PAUSED").exists()
     enabled = home/"reviewed.toml"
     enabled.write_text((ROOT/"examples/auto.zh-CN.toml").read_text().replace("pre_tool_guard = false","pre_tool_guard = true"))
     upgrade = ("upgrade","--config",str(enabled),"--accept-hooks")

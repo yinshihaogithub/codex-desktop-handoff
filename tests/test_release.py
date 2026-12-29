@@ -48,7 +48,7 @@ class Release(unittest.TestCase):
         self.assertNotIn("普通最终回复", msg)
         with self.assertRaises(self.h.Refuse):
             self.h.checkpoint(self.f.body)
-        self.h.stage(self.f.body)
+        self.f.stage(self.f.body)
         prompt = self.f.claim()["prompt"]
         self.assertNotIn("archive-check", prompt)
         self.assertEqual(self.h.load(self.key)["archive"],"disabled")
@@ -57,7 +57,7 @@ class Release(unittest.TestCase):
         self.h.OPTIONS["persistent_effort"] = "stop"
         self.f.add("turn_context", effort="persistent")
         self.f.trigger()
-        self.h.stage(self.f.body)
+        self.f.stage(self.f.body)
         with self.assertRaises(self.h.Refuse):
             self.f.claim()
         self.assertEqual(self.h.load(self.key)["phase"],"ready")
@@ -78,9 +78,9 @@ class Release(unittest.TestCase):
         self.assertEqual(self.h.hook(self.f.evt),{})
         self.h.hook(dict(self.f.evt,turn_id="other"))
         with self.assertRaises(self.h.Refuse):
-            self.h.stage(self.f.body,old)
+            self.f.stage(self.f.body,old)
         state = self.h.load(self.key)
-        self.h.stage(self.f.body,state["request_id"])
+        self.f.stage(self.f.body,state["request_id"])
         with self.assertRaises(self.h.Refuse):
             self.h.claim("same-model",str(self.f.root), old)
 

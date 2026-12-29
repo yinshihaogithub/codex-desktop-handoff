@@ -1,0 +1,40 @@
+# 自动接手后允许创建原目录的本地项目、分配接力会话，不归档。
+config_version = 1
+
+[handoff]
+enabled = true
+auto_create = true
+history_mode = "project"
+persistent_effort = "stop"  # "ultra" opts into the conversion
+max_rounds = 78
+parallel_max_rounds = 65
+max_context_tokens = 180000
+reminder_interval = 3
+bind_timeout_seconds = 30
+pre_tool_guard = false
+
+[agents]
+wait_seconds = 20
+wrap_wait_seconds = 10
+
+[checkpoint]
+enabled = true
+thresholds = [40, 55]
+
+[forecast]
+enabled = true
+window_seconds = 120
+reserve_seconds = 12
+per_agent_seconds = 4
+
+[cleanup]
+enabled = false
+handoff_retention_days = 7
+state_retention_days = 30
+checkpoint_versions = 3
+backup_versions = 3
+temporary_hours = 24
+
+[display]
+language = "zh-CN"
+show_progress = true

@@ -46,7 +46,7 @@ def server(home, binary):
                     require("id" not in message, "unexpected_request")
                 raise GroupError("disconnected")
             try:
-                rpc("initialize", {"clientInfo":{"name":"desktop_handoff_group", "version":"0.3.1"},
+                rpc("initialize", {"clientInfo":{"name":"desktop_handoff_group", "version":"0.4.0"},
                                    "capabilities":{"experimentalApi":True}})
                 print('{"method":"initialized"}', file=proc.stdin, flush=True)
                 yield rpc

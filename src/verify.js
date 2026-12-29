@@ -13,10 +13,21 @@ const readLocal = async (threadId, turns) => {
 };
 const origin = (await readLocal(proof.source,false)).thread;
 const candidate = await readLocal(proof.child,true);
+// 单条读取可能没有项目字段，不能把两个缺失值视作项目一致。
+const listing = await tools.mcp__codex_app__list_threads({mode:"recent",limit:50});
+if (!listing || listing.isError) throw Error("Cannot verify project / 无法核对桌面项目");
+const recent = listing.structuredContent ?? JSON.parse(listing.content[0].text);
+const membership = thread => {
+  const row = [...recent.threads,...recent.pinnedThreads].find(t=>t.id===thread.id && t.hostId==="local");
+  if (!row || !(row.projectId===null || (typeof row.projectId==="string" && row.projectId)) ||
+      (thread.projectId!==undefined && thread.projectId!==row.projectId))
+    throw Error("Insufficient evidence / 缺少一致的项目归属记录，禁止重建");
+  return row.projectId;
+};
 const first = candidate.turns?.[0]?.items?.[0];
 const message = first?.type==="userMessage" && first.content?.find(c=>c.type==="text")?.text;
 if (origin.cwd!==proof.cwd || origin.model!==proof.model ||
-    (origin.projectId ?? null)!==(candidate.thread.projectId ?? null) ||
+    membership(origin)!==membership(candidate.thread) ||
     candidate.thread.model!==proof.model || candidate.thread.reasoningEffort!==proof.effort ||
     !message || !message.split("\n").includes(proof.command+proof.marker))
   throw Error("Insufficient evidence. Do not recreate. / 原始交接指令或会话参数不符，禁止重建");

@@ -17,6 +17,11 @@ try:
         print(case.h.progress(state), state.get("phase", "watching"),
               "checkpoint", state.get("checkpoint", {}).get("rounds", "-"))
     assert state["phase"] == "requested" and not case.doc.exists()
+    case.stage(case.body, state["request_id"])
+    job = case.claim()
+    assert "真实摘要" not in job["prompt"]
+    print("三行总结预览")
+    print("\n".join(job["prompt"].splitlines()[1:4]))
     print("Demo complete. No desktop calls.")
 finally:
     case.doCleanups()

@@ -3,19 +3,29 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import vm from "node:vm";
 const js = (await fs.readFile(new URL("../src/open.js",import.meta.url),"utf8"))
-  .replace("__REQUEST__","r1").replace("__CONVERT__","true").replace("__ENGLISH__","false")
+  .replace("__MANAGED_ROOT__","null").replace("__REQUEST__","r1").replace("__CONVERT__","true").replace("__ENGLISH__","false")
   .replace("__SOURCE__","old").replace("__COMMAND__",'"helper"');
 const nextId="00000000-0000-4000-8000-000000000001";
 const run = new vm.Script("(async()=>{"+js+"})()");
 const response = o=>({content:[{type:"text",text:JSON.stringify(o)}]});
 async function test(mode){
-  const projectId=mode==="projectless"?null:"project";
+  const managed=mode.startsWith("managed");
+  const projectId=["projectless","managed-unassigned"].includes(mode)?null:"project";
   const effort=mode==="persistent"?"persistent":mode==="unknown"?"future":"high";
   const old={id:"old",projectId,reasoningEffort:effort,model:"test-model",cwd:"/fake/root",hostId:mode==="remote"?"remote":"local",title:"接续 · 【第2段】测试"};
   const project={projectId:"project",path:mode==="worktree"?"/other":"/fake/root",rootPaths:[],hostId:"local"};
+  if (managed) {
+    project.rootPaths=[project.path];
+    if (mode==="managed-conflict")project.rootPaths.push("/other");
+    if (mode==="managed-mismatch")project.path="/other";
+    old.cwd="/temp";
+  }
+  if(mode==="missing-field") delete old.projectId;
   let requests=0,claims=0,bindings=0,result;
   const tools={
-    mcp__codex_app__list_threads:async()=>response({threads:mode==="pinned"?[]:[old],pinnedThreads:mode==="pinned"?[old]:[]}),
+    mcp__codex_app__list_threads:async()=>response({threads:[...(mode==="pinned"?[]:[old]),
+      ...(requests?[{id:nextId,hostId:"local",projectId:mode==="wrong-membership"?"different":projectId}]:[])],
+      pinnedThreads:mode==="pinned"?[old]:[]}),
     mcp__codex_app__list_projects:async()=>response({projects:[project]}),
     exec_command:async({cmd})=>{
       if (cmd==="helper dispatch "+"a".repeat(24)+" "+(effort==="persistent"?"ultra":effort)) {
@@ -31,7 +41,7 @@ async function test(mode){
         assert.equal(requests,1);
         return {exit_code:mode==="bind-error"?1:0};
       }
-      assert.equal(cmd,"helper claim-v3 'test-model' '/fake/root' r1");
+      assert.equal(cmd,"helper claim-v3 'test-model' '"+old.cwd+"' r1");
       claims++;
       return {exit_code:mode==="duplicate"?1:0,output:JSON.stringify({attempt:"a".repeat(24),next_segment:3,title:mode==="group"?"【第3段】新主题":null,model:mode==="changed"?"other":"test-model",cwd:old.cwd,prompt:"阅读 HANDOFF.md 继续执行"})};
     },
@@ -57,13 +67,14 @@ async function test(mode){
     }
   };
   if(mode==="unavailable") delete tools.mcp__codex_app__create_thread;
-  const promise=run.runInNewContext({tools,text:t=>{result=t}});
-  if(["remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"].includes(mode)){
-    await assert.rejects(promise,/无法|不可用|变化|停止|失败|结果不明|未确认接手|未核实|无法传递|未发出/);
+  const active=managed?new vm.Script("(async()=>{"+js.replace("const managedRoot = null;",'const managedRoot = "/fake/root";')+"})()"):run;
+  const promise=active.runInNewContext({tools,text:t=>{result=t}});
+  if(["missing-field","managed-unassigned","managed-conflict","managed-mismatch","wrong-membership","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"].includes(mode)){
+    await assert.rejects(promise,/无法|不可用|变化|停止|失败|结果不明|未确认接手|未确认项目|未核实|无法传递|未发出/);
     assert.equal(bindings,mode==="bind-error"?1:0);
-    assert.equal(requests,["error","bad-id","bind-error","wrong-thinking","no-record"].includes(mode)?1:0);
+    assert.equal(requests,["error","bad-id","bind-error","wrong-thinking","wrong-membership","no-record"].includes(mode)?1:0);
     assert.equal(bindings,mode==="bind-error"?1:0);
-    if(["remote","worktree","unavailable"].includes(mode))assert.equal(claims,0);
+    if(["missing-field","managed-unassigned","managed-conflict","managed-mismatch","remote","worktree","unavailable"].includes(mode))assert.equal(claims,0);
   }else{
     await promise;
     assert.equal(result.newThread,nextId);
@@ -74,7 +85,7 @@ async function test(mode){
   }
   console.log("OK",mode);
 }
-for(const mode of ["project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"])await test(mode);
+for(const mode of ["managed","managed-conflict","managed-unassigned","managed-mismatch","missing-field","wrong-membership","project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"])await test(mode);
 
 // 只模拟桌面工具。每个场景都核对旧会话 ID、来源以及是否发出归档请求。
 const archive = (await fs.readFile(new URL("../src/archive.js",import.meta.url),"utf8"))
@@ -153,15 +164,20 @@ const verifyTemplate=await fs.readFile(new URL("../src/verify.js",import.meta.ur
 const proof={source:"old",child:nextId,model:"fixture",effort:"high",cwd:"/demo",attempt:"test",
   command:"helper",marker:" receive old fixture"};
 const verifyRun=new vm.Script("(async()=>{"+verifyTemplate.replace("__PROOF__",JSON.stringify(proof))+"})()");
-for (const mode of ["ok","wrong-prompt","wrong-effort","wrong-model","wrong-project","foreign","wrong-id","refused"]) {
+for (const mode of ["ok","no-read-field","no-list-field","missing-list-row","wrong-prompt","wrong-effort","wrong-model","wrong-project","foreign","wrong-id","refused"]) {
   let binds=0;
   const tools={
+    mcp__codex_app__list_threads:async()=>response({threads:[
+      {id:"old",hostId:"local",projectId:"project"},
+      {id:mode==="missing-list-row"?"else":nextId,hostId:"local",projectId:mode==="no-list-field"?undefined:
+        mode==="wrong-project"?"other":"project"}],pinnedThreads:[]}),
     mcp__codex_app__read_thread:async p=>{
       assert.equal(p.includeOutputs,false);
       const child=p.threadId===nextId;
       const thread={id:child&&mode==="wrong-id"?"other":p.threadId,hostId:mode==="foreign"?"remote":"local",
         cwd:proof.cwd,model:child&&mode==="wrong-model"?"other":"fixture",
         projectId:child&&mode==="wrong-project"?"other":"project",reasoningEffort:mode==="wrong-effort"?"low":"high"};
+      if(["no-read-field","wrong-project"].includes(mode)) delete thread.projectId;
       const line=mode==="wrong-prompt"?"other":proof.command+proof.marker;
       return response({thread,turns:[{items:[{type:"userMessage",content:[{type:"text",text:line}]}]}]});
     },
@@ -172,8 +188,29 @@ for (const mode of ["ok","wrong-prompt","wrong-effort","wrong-model","wrong-proj
     }
   };
   const call=verifyRun.runInNewContext({tools,text:()=>{}});
-  if(mode==="ok") await call;
+  if(["ok","no-read-field"].includes(mode)) await call;
   else await assert.rejects(call,/Wrong thread|Insufficient evidence|Binding refused/);
-  assert.equal(binds,["ok","refused"].includes(mode)?1:0);
+  assert.equal(binds,["ok","no-read-field","refused"].includes(mode)?1:0);
   console.log("OK verify",mode);
+}
+
+// 服务端分区一致也不能替代桌面项目归属。只读脚本不允许请求移动或修改偏好。
+const sidebarTemplate=await fs.readFile(new URL("../src/sidebar.js",import.meta.url),"utf8");
+const sidebarScript=new vm.Script("(async()=>{"+sidebarTemplate.replace("__THREAD_IDS__",JSON.stringify(["a","b"]))+"})()");
+for (const mode of ["project_listed","unknown","unassigned","not_in_recent","project_mismatch","different_view"]){
+  let output;
+  const threads=["a","b"].map(id=>({id,hostId:"local",projectId:"same"}));
+  if(mode==="unknown") delete threads[1].projectId;
+  if(mode==="unassigned") threads[1].projectId=null;
+  if(mode==="project_mismatch") threads[1].projectId="other";
+  if(mode==="not_in_recent") threads.pop();
+  const tools={
+    mcp__codex_app__list_threads:async()=>response({threads,pinnedThreads:[],
+      sidebarPreferences:{grouping:{mode:mode==="different_view"?"list":"project"}}}),
+    mcp__codex_app__list_projects:async()=>response({projects:[{projectId:"same",label:"示例",hostId:"local"}]})
+  };
+  await sidebarScript.runInNewContext({tools,text:t=>{output=t}});
+  assert.equal(output.status,mode);
+  assert.equal(output.visualCheck,"unverified");
+  console.log("OK sidebar",mode);
 }

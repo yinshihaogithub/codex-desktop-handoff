@@ -57,6 +57,38 @@ python3 -IS "$helper" recheck SOURCE_UUID
 
 先核对侧栏和 `diagnose`。原接手方必须已经用正确的交接码登记等待。在来源会话执行 `show-verify`，只在该会话内核对并执行输出的脚本一次。确认绑定后回到原接手会话运行 `recheck`。找不到最初指令、编号不符、模型或强度不符时停止。不要另开会话、重复运行创建脚本或手改状态。
 
+## Project view / 侧栏仍在“最近”
+
+A confirmed thread section can coexist with an empty project field. Check the current desktop view first. The following commands only generate a read-only desktop check or preview an assignment. Replace the ID and short redacted topic. Run the generated JavaScript in the desktop functions tool after review. Keep the output private.
+
+```sh
+python3 -IS "$helper" show-sidebar THREAD_UUID
+python3 -IS "$helper" project-chain THREAD_UUID '示例项目'
+```
+
+| Desktop check | Meaning / 含义 |
+|---|---|
+| `project_listed` | All checked chats match a listed project in project view. 仍需目视核对，脚本不会检查像素或展开侧栏 |
+| `unassigned` | 至少一段尚未加入项目 |
+| `project_mismatch` | 归属不一致或项目列表中没有该项目 |
+| `different_view` | 归属相同，桌面未按项目展示。工具不会更改偏好 |
+| `not_in_recent` | 最近最多 50 条和置顶列表未覆盖整条链。可能已归档或超出范围 |
+| `unknown` | 桌面端缺少可核实的项目字段 |
+
+Read `create_project`, the target project ID or new project name, `members` and `unassigned` in the local preview. Only use the next command if the preview is correct and you explicitly intend to create the indicated project or assign the listed chats. It requires project mode, automatic creation and an unpaused installation.
+
+```sh
+python3 -IS "$helper" project-chain THREAD_UUID '示例项目' --apply
+```
+
+历史补齐仅处理双方关系完整、原目录一致且当前未归档的单条接力链。存在分支、手工恢复、已归档会话、项目冲突或手动移出时会停止。它不会恢复归档。来源无项目但原目录已经注册时，先在桌面端核对来源应属的项目。项目回执 `assigned` 只说明本机服务读回一致。再运行 `show-sidebar`，核对桌面项目列表和实际显示。
+
+If a write is interrupted, inspect `diagnose`, `status` and the preview. A missing creation result or unverified move is never automatically resent. An older operation may have created an empty project or assigned some members. Keep that evidence. Do not repeat receipt, create another project or edit the state file.
+
+## Missing recap / 看不到总结
+
+New requests require all three recap fields and the blank line before the first heading. If validation fails before staging, correct only those lines. Check whether the installed helper and original request predate 0.4. Existing messages are never rewritten. A collapsed first message may need to be expanded in the desktop UI.
+
 ## Grouping / 修复分组
 
 Use group mode. `group-scan` reads eligible pairs in the verified chain. Preview a specific pair first. Apply only when the missing steps match your intended sidebar layout. No repair command creates or deletes sections, archives a thread, or moves an existing member out of a different section.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 — Preview
+
+- Put a separately written, validated three-line recap and a previous-chat link at the top of new handoff messages. Keep older requests compatible.
+- Add opt-in local project assignment, a historical chain preview and a read-only desktop project check. Preserve existing section settings and pause state on upgrade.
+- Check desktop list membership before binding project chats and during late verification. Reject missing evidence, conflicting roots, manual moves and uncertain writes.
+
 ## 0.3.1 — Preview
 
 - Ask the recipient to show a short recap with the previous chat link, verified progress, pending work and the next step. Report the verified sidebar group name when available.
