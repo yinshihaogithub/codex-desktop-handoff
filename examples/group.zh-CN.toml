@@ -1,4 +1,6 @@
 # 自动接力并分组，保留历史会话，自动清理和思考强度转换仍需单独开启。
+config_version = 1
+
 [handoff]
 enabled = true
 auto_create = true
@@ -8,6 +10,7 @@ max_rounds = 78
 parallel_max_rounds = 65
 max_context_tokens = 180000
 reminder_interval = 3
+bind_timeout_seconds = 30
 pre_tool_guard = false
 
 [agents]

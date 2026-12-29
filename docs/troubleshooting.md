@@ -8,7 +8,8 @@ Run `python3 -IS install.py doctor` in the checkout. Review the selected Codex v
 | Trusted but no events | Start a new local desktop thread. Confirm the CLI path and Codex home match the desktop app |
 | requested | The assistant still needs to submit a summary. Stop new work and follow the latest request |
 | ready | Summary exists. Only before a creation attempt, use show-open within the source thread to retrieve the current code |
-| claimed | Check the sidebar. A creation might already have succeeded. Never repeat it blindly |
+| claimed | Inspect delivery with diagnose. Follow the table below |
+| review_required | Return to the original thread, check the current task and stage a new summary only if needed |
 | received | The recipient has read the summary. The archive outcome is separate |
 | pre_seen with no pre_recognized | The observed event names do not prove that the guard can recognize specific actions |
 | Cleanup reports errors | Check permissions, backup manifests and archive evidence. Do not force deletion |
@@ -29,3 +30,43 @@ python3 -IS "${CODEX_HOME:-$HOME/.codex}/desktop-handoff/handoff.py" recover THR
 ```
 
 If an installation or uninstall detects modified trust entries, do not restore an entire old config. Pause, inspect only the managed command groups, compare your own edits and preserve unrelated settings. A changed Python path requires the original interpreter for the migration.
+
+
+## Creation interrupted / 创建中断
+
+Run `python3 -IS "$helper" diagnose` to list unresolved creation, review and grouping records. Supply a thread ID to inspect one. `status THREAD_UUID` includes the schema, phase, delivery step and next action. The following commands requiring source or recipient identity must be run by that chat's assistant. A terminal has no chat identity. Replace the placeholders with the exact verified IDs.
+
+| delivery | What can be done | 操作边界 |
+|---|---|---|
+| prepared | In the source run `release`, then `show-open` only if the task is still current. A fresh user turn invalidates the unsent attempt. | 尚未发送。旧脚本失效，需核对新任务 |
+| unknown | Check the desktop for the original child. Do not create another chat. | 没有可靠接手证据时停下，不能按超时推断失败 |
+| created | Use the recorded candidate ID only. Check the model and effort. | 已创建，禁止改绑另一编号 |
+| bound | Wait for the registered recipient to finish. After a timeout use `recheck` there. | 仅允许已登记等待的原接手方复核 |
+
+For an unknown or created result, the original recipient must have supplied the correct ticket and registered its wait. In the **source** run the following. Review the generated JS privately and run it directly once in the desktop functions tool. It reads the two local threads, verifies the recipient's exact handoff instruction, model, effort and project association, and binds only the matching waiting ID. If the original instruction is unavailable or the check fails, stop. Late verification grants no archive permission.
+
+```sh
+python3 -IS "$helper" show-verify CHILD_UUID
+```
+
+After the binding is confirmed, the **original waiting recipient** can read the summary once with the next command. A completed receipt cannot be replayed. If a command returns a running process ID, collect that process's output before diagnosing a failure.
+
+```sh
+python3 -IS "$helper" recheck SOURCE_UUID
+```
+
+先核对侧栏和 `diagnose`。原接手方必须已经用正确的交接码登记等待。在来源会话执行 `show-verify`，只在该会话内核对并执行输出的脚本一次。确认绑定后回到原接手会话运行 `recheck`。找不到最初指令、编号不符、模型或强度不符时停止。不要另开会话、重复运行创建脚本或手改状态。
+
+## Grouping / 修复分组
+
+Use group mode. `group-scan` reads eligible pairs in the verified chain. Preview a specific pair first. Apply only when the missing steps match your intended sidebar layout. No repair command creates or deletes sections, archives a thread, or moves an existing member out of a different section.
+
+```sh
+python3 -IS "$helper" group-scan THREAD_UUID
+python3 -IS "$helper" group-repair SOURCE_UUID CHILD_UUID
+python3 -IS "$helper" group-repair SOURCE_UUID CHILD_UUID --apply
+```
+
+Read `step`, `inflight`, `error`, `section_created`, `source_moved`, `child_moved`, `membership_verified` and `title_updated` together. A title may stay unchanged because it was manually edited. A move that was sent but cannot be verified is never repeated. If creation may have succeeded without a recorded section ID, inspect the sidebar manually. Names alone do not identify a section.
+
+修复只处理双向确认的前后两段。历史 `keep` 段可以沿用来源现有分组，也可依据后继段已记录且仍属实的分组向前补齐。没有可靠分组编号时，先人工核对侧栏。移组结果不明、手动移出、已归档、成员冲突时不会强行覆盖。分组扫描只读，只有 `--apply` 会写入。每次只修一对，完成后重新扫描。

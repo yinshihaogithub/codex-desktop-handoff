@@ -17,7 +17,7 @@ async function flow(mode) {
     const home = join(folder,".codex"), install = join(home,"desktop-handoff");
     const root = join(folder,"带 空格的项目 ' $HOME"), other = join(folder,"接手目录");
     for (const p of [install,join(home,"sessions"),root,other]) fs.mkdirSync(p,{recursive:true,mode:0o700});
-    for (const name of ["handoff.py","open.js","archive.js","settings.py"]) {
+    for (const name of fs.readdirSync(new URL("../src/",import.meta.url)).filter(n=>/\.(py|js)$/.test(n))) {
       fs.copyFileSync(new URL("../src/"+name,import.meta.url),join(install,name));
     }
     const config=fs.readFileSync(new URL("../examples/auto.zh-CN.toml",import.meta.url),"utf8");

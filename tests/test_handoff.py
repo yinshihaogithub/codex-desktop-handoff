@@ -27,12 +27,12 @@ class Handoff(unittest.TestCase):
         settings = (REPO / "examples/auto.zh-CN.toml").read_text()
         settings = settings.replace('[cleanup]\nenabled = false', '[cleanup]\nenabled = true')
         (self.base / "config.toml").write_text(settings.replace('persistent_effort = "stop"', 'persistent_effort = "ultra"'))
-        for f in ("handoff.py", "open.js", "archive.js", "settings.py", "group.py"):
+        for f in (p.name for p in SRC.iterdir() if p.suffix in (".py", ".js")):
             shutil.copy(SRC / f, self.base / f)
         spec = importlib.util.spec_from_file_location("handoff", self.base / "handoff.py")
         h = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(h)
-        self.h = h
+        self.h = h = h.runtime
         self.cfg = self.home / "config.toml"
         self.cfg.write_text('model_provider="custom"\n[model_providers.custom]\nbase_url="https://example.org/v1"\nwire_api="responses"\n')
         self.root = self.home / "测试项目 空格"
@@ -62,9 +62,17 @@ class Handoff(unittest.TestCase):
     def claim(self):
         return self.h.claim("same-model", str(self.root), self.h.load(self.h.current()).get("request_id", "legacy"))
 
+    def dispatch(self):
+        state = self.h.load(self.h.current())
+        effort = state.get("effort") or "high"
+        self.h.delivery_step("dispatch", state["attempt"], "ultra" if effort == "persistent" else effort)
+        return state["attempt"]
+
     def bind(self):
         child = str(uuid4())
-        self.h.bind_child(child)
+        attempt = self.dispatch()
+        self.h.delivery_step("created", attempt, child)
+        self.h.delivery_step("bind", attempt, child)
         return child
 
     def record(self, path, thread, name, tokens=12000, session=None):
@@ -678,7 +686,7 @@ class Handoff(unittest.TestCase):
         self.claim()
         ticket = self.h.load(self.key)["ticket"]
         with self.assertRaises(self.h.Refuse):
-            self.h.bind_child(self.key)
+            self.h.delivery_step("created", self.h.load(self.key)["attempt"], self.key)
         child = self.bind()
         with self.assertRaises(self.h.Refuse):
             self.bind()
@@ -702,10 +710,12 @@ class Handoff(unittest.TestCase):
         self.h.stage(self.body)
         self.claim()
         child = str(uuid4())
+        attempt = self.dispatch()
         ticket = self.h.load(self.key)["ticket"]
         def bind_after_delay(_):
             with patch.dict(os.environ, {"CODEX_THREAD_ID": self.key}):
-                self.h.bind_child(child)
+                self.h.delivery_step("created", attempt, child)
+                self.h.delivery_step("bind", attempt, child)
         os.environ["CODEX_THREAD_ID"] = child
         with patch.object(self.h.time, "sleep", side_effect=bind_after_delay) as delay:
             self.assertIn(self.body.decode(), self.h.receive(self.key, ticket))
@@ -715,8 +725,9 @@ class Handoff(unittest.TestCase):
         self.trigger()
         self.h.stage(self.body)
         self.claim()
+        self.dispatch()
         os.environ["CODEX_THREAD_ID"] = str(uuid4())
-        with patch.object(self.h.time, "monotonic", side_effect=[0, 6]):
+        with patch.object(self.h.time, "monotonic", side_effect=[0, 31]):
             with self.assertRaises(self.h.Refuse):
                 self.h.receive(self.key, self.h.load(self.key)["ticket"])
         self.assertNotIn("child", self.h.load(self.key))
@@ -856,7 +867,7 @@ class Handoff(unittest.TestCase):
     def test_concurrent_claim(self):
         self.trigger()
         self.h.stage(self.body)
-        cmd = [sys.executable, "-IS", str(self.base / "handoff.py"), "claim", "same-model", str(self.root), self.h.load(self.key)["request_id"]]
+        cmd = [sys.executable, "-IS", str(self.base / "handoff.py"), "claim-v3", "same-model", str(self.root), self.h.load(self.key)["request_id"]]
         procs = [subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(5)]
         self.assertEqual(sorted(p.wait(timeout=8) for p in procs), [0,1,1,1,1])
 
@@ -893,8 +904,8 @@ class Handoff(unittest.TestCase):
         self.trigger()
         self.h.stage(self.body)
         self.claim()
-        self.doc.write_text("changed")
         os.environ["CODEX_THREAD_ID"] = self.bind()
+        self.doc.write_text("changed")
         with self.assertRaises(self.h.Refuse):
             self.h.receive(self.key, self.h.load(self.key)["ticket"])
 
@@ -966,9 +977,12 @@ class Handoff(unittest.TestCase):
             private = self.base / "state" / k
             self.assertEqual(private.stat().st_mode & 0o777, 0o700)
             self.assertEqual((private / "HANDOFF.md").read_bytes(), bodies[k])
-            self.tool("claim", "same-model", str(self.root), self.h.load(k)["request_id"], key=k)
+            self.tool("claim-v3", "same-model", str(self.root), self.h.load(k)["request_id"], key=k)
             child = str(uuid4())
-            self.tool("bind", child, key=k)
+            attempt = self.h.load(k)["attempt"]
+            self.tool("dispatch", attempt, "high", key=k)
+            self.tool("created", attempt, child, key=k)
+            self.tool("bind", attempt, child, key=k)
             out = self.tool("receive", k, self.h.load(k)["ticket"], key=child).stdout
             self.assertIn(bodies[k], out)
         self.assertEqual(existing.read_bytes(), b"original project notes")

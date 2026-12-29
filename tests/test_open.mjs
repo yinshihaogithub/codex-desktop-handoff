@@ -18,14 +18,22 @@ async function test(mode){
     mcp__codex_app__list_threads:async()=>response({threads:mode==="pinned"?[]:[old],pinnedThreads:mode==="pinned"?[old]:[]}),
     mcp__codex_app__list_projects:async()=>response({projects:[project]}),
     exec_command:async({cmd})=>{
-      if (cmd==="helper bind "+nextId) {
+      if (cmd==="helper dispatch "+"a".repeat(24)+" "+(effort==="persistent"?"ultra":effort)) {
+        assert.equal(requests,0);
+        return {exit_code:mode==="no-dispatch"?1:0};
+      }
+      if (cmd==="helper created "+"a".repeat(24)+" "+nextId) {
+        assert.equal(requests,1);
+        return {exit_code:mode==="no-record"?1:0};
+      }
+      if (cmd==="helper bind "+"a".repeat(24)+" "+nextId) {
         bindings++;
         assert.equal(requests,1);
         return {exit_code:mode==="bind-error"?1:0};
       }
-      assert.equal(cmd,"helper claim 'test-model' '/fake/root' r1");
+      assert.equal(cmd,"helper claim-v3 'test-model' '/fake/root' r1");
       claims++;
-      return {exit_code:mode==="duplicate"?1:0,output:JSON.stringify({next_segment:3,title:mode==="group"?"【第3段】新主题":null,model:mode==="changed"?"other":"test-model",cwd:old.cwd,prompt:"阅读 HANDOFF.md 继续执行"})};
+      return {exit_code:mode==="duplicate"?1:0,output:JSON.stringify({attempt:"a".repeat(24),next_segment:3,title:mode==="group"?"【第3段】新主题":null,model:mode==="changed"?"other":"test-model",cwd:old.cwd,prompt:"阅读 HANDOFF.md 继续执行"})};
     },
     mcp__codex_app__read_thread:async args=>{
       assert.equal(args.threadId,nextId);
@@ -50,10 +58,10 @@ async function test(mode){
   };
   if(mode==="unavailable") delete tools.mcp__codex_app__create_thread;
   const promise=run.runInNewContext({tools,text:t=>{result=t}});
-  if(["remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown"].includes(mode)){
-    await assert.rejects(promise,/无法|不可用|变化|停止|失败|结果不明|未确认接手|未核实|无法传递/);
+  if(["remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"].includes(mode)){
+    await assert.rejects(promise,/无法|不可用|变化|停止|失败|结果不明|未确认接手|未核实|无法传递|未发出/);
     assert.equal(bindings,mode==="bind-error"?1:0);
-    assert.equal(requests,["error","bad-id","bind-error","wrong-thinking"].includes(mode)?1:0);
+    assert.equal(requests,["error","bad-id","bind-error","wrong-thinking","no-record"].includes(mode)?1:0);
     assert.equal(bindings,mode==="bind-error"?1:0);
     if(["remote","worktree","unavailable"].includes(mode))assert.equal(claims,0);
   }else{
@@ -66,7 +74,7 @@ async function test(mode){
   }
   console.log("OK",mode);
 }
-for(const mode of ["project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown"])await test(mode);
+for(const mode of ["project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"])await test(mode);
 
 // 只模拟桌面工具。每个场景都核对旧会话 ID、来源以及是否发出归档请求。
 const archive = (await fs.readFile(new URL("../src/archive.js",import.meta.url),"utf8"))
@@ -139,3 +147,33 @@ for (const mode of ["timeout","new-turn","changed-while-waiting","changed-after-
   await checkArchive(mode,"skipped");
 for (const mode of ["missing","archive-error"])await checkArchive(mode,"unconfirmed");
 for (const mode of ["no-receipt","wrong-source","self"])await checkArchive(mode,"denied");
+
+// 校验恢复只能读取已知两段，并在全部证据一致时绑定一次。
+const verifyTemplate=await fs.readFile(new URL("../src/verify.js",import.meta.url),"utf8");
+const proof={source:"old",child:nextId,model:"fixture",effort:"high",cwd:"/demo",attempt:"test",
+  command:"helper",marker:" receive old fixture"};
+const verifyRun=new vm.Script("(async()=>{"+verifyTemplate.replace("__PROOF__",JSON.stringify(proof))+"})()");
+for (const mode of ["ok","wrong-prompt","wrong-effort","wrong-model","wrong-project","foreign","wrong-id","refused"]) {
+  let binds=0;
+  const tools={
+    mcp__codex_app__read_thread:async p=>{
+      assert.equal(p.includeOutputs,false);
+      const child=p.threadId===nextId;
+      const thread={id:child&&mode==="wrong-id"?"other":p.threadId,hostId:mode==="foreign"?"remote":"local",
+        cwd:proof.cwd,model:child&&mode==="wrong-model"?"other":"fixture",
+        projectId:child&&mode==="wrong-project"?"other":"project",reasoningEffort:mode==="wrong-effort"?"low":"high"};
+      const line=mode==="wrong-prompt"?"other":proof.command+proof.marker;
+      return response({thread,turns:[{items:[{type:"userMessage",content:[{type:"text",text:line}]}]}]});
+    },
+    exec_command:async ({cmd})=>{
+      assert.equal(cmd,"helper verified-bind test "+nextId);
+      binds++;
+      return {exit_code:mode==="refused"?1:0};
+    }
+  };
+  const call=verifyRun.runInNewContext({tools,text:()=>{}});
+  if(mode==="ok") await call;
+  else await assert.rejects(call,/Wrong thread|Insufficient evidence|Binding refused/);
+  assert.equal(binds,["ok","refused"].includes(mode)?1:0);
+  console.log("OK verify",mode);
+}

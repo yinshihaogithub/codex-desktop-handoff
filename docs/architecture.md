@@ -6,8 +6,12 @@ flowchart LR
   B --> C[Checkpoint hint]
   B --> D[requested]
   D -->|stage| E[ready]
-  E -->|claim| F[claimed]
-  F -->|create once and bind| G[Recipient verified]
+  E -->|claim-v3| F[claimed / prepared]
+  F -->|release before dispatch| E
+  F -->|persist before desktop call| U[unknown]
+  U -->|desktop returned an ID| V[created]
+  V -->|verify and bind| G[bound]
+  U -->|verify original waiting recipient| G
   G -->|receive| H[received]
   H -->|archive| I[Archive verification]
   H -->|group| K[Verify section membership]
@@ -26,3 +30,16 @@ A checkpoint is written only after the assistant submits five nonempty sections.
 Archive is optional. One recipient can request it once after successful receipt. The previous turn must match, finish successfully and remain idle. A final read and the archive request are separate desktop operations. A change in that gap may still race. The worker records whether the archive was confirmed, skipped or unconfirmed.
 
 分组只发生在接手码核销之后。接手方释放状态锁，再通过本机 app-server 查询两个未归档会话的精确编号。来源已有分组时沿用其编号，否则独立建组，不按名字合并。移动前后分别核对成员，回执和接手结果独立记录。桌面接口无法原子完成建组、移动和改名，执行期间并发的手工操作仍可能影响结果。
+
+
+## Interrupted transfers / 中断处理
+
+The source keeps `phase = claimed` until receipt. The `delivery` field distinguishes the four creation steps. The helper writes `unknown` before the desktop call and requires its successful acknowledgement. Losing that acknowledgement may leave a request unsent, but the helper cannot prove it. It never schedules a replacement. The source records the returned ID before checking desktop metadata. The recipient can arrive first and register its ID with the original ticket. Receipt consumes that ticket once.
+
+旧脚本使用的 `claim` 不再签发创建权。新脚本使用 `claim-v3`，每次创建阶段的写入都校验同一次领取编号。跨版本的旧领取一律按可能已发送处理。只有新协议记录的 `prepared` 可以撤回。接手超时不会创建另一段。若旧会话的用户提交了新任务，历史关系保留在 `branches` 中，原归档许可失效。清理跳过有历史分支的记录。
+
+## Module boundaries / 模块职责
+
+`handoff.py` assembles the CLI. `settings.py`, `migration.py` and `state.py` define options, compatibility and private storage. `usage.py`, `forecast.py` and `hooks.py` process events. `checkpoint.py`, `transfer.py`, `recovery.py` and `cleanup.py` handle documents, delivery, observed failures and retention. `group.py` uses the local app-server. `diagnostics.py` and `messages.py` format local reports. The three JS templates run only in the desktop tool environment.
+
+分组操作使用独立文件锁，写操作前登记意图，完成后保存分组编号或核验结果。所有本地写入重新核对接力双方。分组调用和本地回执无法组成同一个原子操作。缺少可靠证据时，修复命令保留现场。

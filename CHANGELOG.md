@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — Preview
+
+- Split creation into unsent, unknown, created and bound steps. Added original-recipient verification and a configurable binding wait.
+- Added read-only upgrade preflight, versioned state and configuration, fresh review for stale requests and exact project limits.
+- Recorded group actions individually. Added pair-scoped previews and repair, verified historical backfill and manual edit protection.
+- Added branch-aware history, a terminal tree and an offline HTML usage report. Improved title handling and Chinese and English errors.
+- Split runtime responsibilities into modules and expanded interruption, migration, privacy and desktop simulation coverage.
+
 ## 0.2.0 — Preview
 
 - Added native sidebar sections for verified handoffs and short, redacted titles for new parts.

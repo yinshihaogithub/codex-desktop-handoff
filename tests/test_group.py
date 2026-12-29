@@ -44,6 +44,8 @@ class Desktop:
         if method == "thread/list":
             assert params["archived"] is False and len(params["includedThreadIds"]) == 2
             return {"data":[dict(t) for t in self.rows.values() if t["id"] in params["includedThreadIds"]]}
+        if method == "threadSection/list":
+            return {"data":[dict(self.group)]}
         if method == "threadSection/create":
             self.creates.append(params["name"])
             self.group["name"] = params["name"]
@@ -113,6 +115,66 @@ class Sections(unittest.TestCase):
         self.assertEqual(self.desktop.rows[self.a]["name"], "新标题")
 
 
+    def test_interruption_before_second_move(self):
+        log = {}
+        def save(value):
+            if value.get("source_moved") and not value.get("child_moved"):
+                raise OSError("fixture")
+        with self.assertRaises(OSError):
+            self.arrange(journal=log, save=save)
+        self.assertTrue(log["section_created"] and log["source_moved"])
+        self.assertEqual(self.arrange(journal=dict(log), repair=True, preview=True), ["child"])
+        self.assertEqual(self.desktop.moves, [self.a])
+        self.arrange(journal=log, repair=True)
+        self.assertEqual(self.desktop.moves, [self.a, self.b])
+        self.assertEqual(len(self.desktop.creates), 1)
+
+    def test_interruption_after_create(self):
+        log = {}
+        def save(value):
+            if value.get("section_created"):
+                raise OSError("fixture")
+        with self.assertRaises(OSError):
+            self.arrange(journal=log, save=save)
+        self.arrange(journal=log, repair=True)
+        self.assertEqual(self.desktop.moves, [self.a, self.b])
+        self.assertEqual(len(self.desktop.creates), 1)
+
+    def test_unknown_create_does_not_recreate(self):
+        with self.assertRaisesRegex(GROUP["GroupError"], "creation_unverified"):
+            self.arrange(journal={"inflight":"create"}, repair=True)
+        self.assertFalse(self.desktop.creates or self.desktop.moves)
+
+    def test_no_repeat_after_manual_move_or_timeout(self):
+        self.desktop.rows[self.a]["section"] = self.desktop.group
+        for log in ({"inflight":"child"}, {"child_moved":True}):
+            with self.assertRaises(GROUP["GroupError"]):
+                self.arrange(journal=log, repair=True)
+        self.assertFalse(self.desktop.creates or self.desktop.moves)
+
+    def test_unknown_title_does_not_overwrite_user(self):
+        for item in self.desktop.rows.values():
+            item["section"] = self.desktop.group
+        self.arrange(journal={"inflight":"title"}, repair=True, rename=("自动生成", "新标题"))
+        self.assertFalse(self.desktop.renamed)
+
+    def test_backfill_from_verified_later_section(self):
+        self.desktop.rows[self.b]["section"] = self.desktop.group
+        with self.assertRaises(GROUP["GroupError"]):
+            self.arrange(repair=True, anchor=str(uuid4()))
+        self.assertEqual(self.arrange(repair=True, preview=True, anchor=self.desktop.group["id"]), ["source"])
+        self.assertFalse(self.desktop.moves)
+        self.arrange(repair=True, anchor=self.desktop.group["id"])
+        self.assertEqual(self.desktop.moves, [self.a])
+        self.assertFalse(self.desktop.creates)
+
+    def test_missing_created_section(self):
+        log = {"section_created":True, "section_id":str(uuid4())}
+        with self.assertRaisesRegex(GROUP["GroupError"], "section_missing"):
+            self.arrange(journal=log, repair=True)
+        self.assertFalse(self.desktop.creates or self.desktop.moves)
+
+
 class Receive(unittest.TestCase):
     def setUp(self):
         self.f = FIXTURES["Handoff"]()
@@ -167,6 +229,36 @@ class Receive(unittest.TestCase):
         if not fail:
             self.assertEqual(new["section_id"],desk.group["id"])
             self.assertEqual(new["generated_title"],job["title"])
+
+    def test_group_repair_and_scan_are_pair_scoped(self):
+        self.h.stage(self.f.body, self.req, "分组恢复")
+        self.f.claim()
+        child = self.f.bind()
+        os.environ["CODEX_THREAD_ID"] = child
+        desk = Desktop(self.old, child)
+        (self.f.base / "installation.json").write_text(json.dumps({"codex_bin":"test"}))
+        def interrupted(method, params):
+            if method == "thread/list" and desk.moves == [self.old]:
+                raise GROUP["GroupError"]("disconnected")
+            return desk.call(method, params)
+        fake = dict(GROUP, server=lambda *_: contextlib.nullcontext(interrupted))
+        with patch.object(self.h.runpy, "run_path", return_value=fake):
+            warning = self.h.receive(self.old, self.h.load(self.old)["ticket"])
+            self.assertIn("source/disconnected", warning)
+            prior = self.h.load(self.old)
+            self.assertEqual(prior["group_result"]["inflight"], "source")
+            fake["server"] = lambda *_: contextlib.nullcontext(desk.call)
+            self.assertEqual(self.h.group_scan(child)[0]["result"]["missing"], ["child"])
+            self.assertEqual(self.h.load(self.old), prior)
+            with self.assertRaises(self.h.Refuse):
+                self.h.grouping(self.old, str(uuid4()), repair=True)
+            receipt = self.h.grouping(self.old, child, repair=True)
+            self.assertTrue(receipt["source_moved"] and receipt["child_moved"])
+            self.assertEqual(receipt["status"], "confirmed")
+            self.assertEqual(self.h.group_scan(child)[0]["result"]["missing"], [])
+            self.assertEqual(desk.moves, [self.old, child])
+            self.assertEqual(len(desk.creates), 1)
+            self.assertEqual(self.h.load(child)["group_receipt"], receipt)
 
     def test_success(self):
         self.do_receive(False)

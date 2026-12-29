@@ -21,7 +21,7 @@ if (ROOT/".git").is_dir():
 for path in sorted(files):
     relative = path.relative_to(ROOT)
     if (path.is_symlink() or path.resolve() != path or
-            path.name in ("installation.json","HANDOFF.md","hooks.json","local.toml") or
+            path.name in ("installation.json","HANDOFF.md","hooks.json","local.toml","handoff-usage.html") or
             path.suffix in (".jsonl",".sqlite",".key",".pem") or
             set(relative.parts) & {".codex","backups","state","checkpoints"} or
             (path.suffix == ".toml" and relative.parent != Path("examples"))):

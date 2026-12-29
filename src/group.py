@@ -38,12 +38,15 @@ def server(home, binary):
                 for line in proc.stdout:
                     message = json.loads(line)
                     if message.get("id") == seq:
-                        require("result" in message and "error" not in message, method)
+                        if "error" in message:
+                            code = message["error"].get("code")
+                            raise GroupError(method + (f"/{code}" if type(code) is int else ""))
+                        require("result" in message, method)
                         return message["result"]
                     require("id" not in message, "unexpected_request")
                 raise GroupError("disconnected")
             try:
-                rpc("initialize", {"clientInfo":{"name":"desktop_handoff_group", "version":"0.2.0"},
+                rpc("initialize", {"clientInfo":{"name":"desktop_handoff_group", "version":"0.3.0"},
                                    "capabilities":{"experimentalApi":True}})
                 print('{"method":"initialized"}', file=proc.stdin, flush=True)
                 yield rpc
@@ -59,9 +62,17 @@ def server(home, binary):
         signal.signal(signal.SIGALRM, previous)
 
 
-def arrange(rpc, old, child, topic, expected=None, rename=None):
-    """沿用来源的分组，首次为无分组的接力新建。用户后来移动过会话时停止。"""
+def arrange(rpc, old, child, topic, expected=None, rename=None, *, journal=None, save=None,
+            repair=False, preview=False, anchor=None):
+    """每次修改前记录意图，修改后读取桌面实际结果。修复不创建分组。"""
     require(old != child and all(str(UUID(k)) == k for k in (old, child)), "identity")
+    log = journal if journal is not None else {}
+
+    def record(**changes):
+        log.update(changes)
+        if save and not preview:
+            save(dict(log))
+
     def pair():
         result = rpc("thread/list", {"includedThreadIds":[old, child], "archived":False,
                                      "modelProviders":[], "limit":2})
@@ -78,26 +89,72 @@ def arrange(rpc, old, child, topic, expected=None, rename=None):
         return value["id"]
 
     rows = pair()
-    target = section(rows[old])
-    require(not expected or target == expected, "source_moved")
-    require(section(rows[child]) in (None, target), "child_moved")
-    if target is None:
+    source, recipient = section(rows[old]), section(rows[child])
+    target = log.get("section_id") or expected or source or anchor
+    # 仅明确补齐旧 keep 段时，允许以后继段已核实的同组记录向前补齐。
+    backward = repair and anchor and anchor == recipient == target and not expected
+    # 来源未入组且没有已落盘的建组回执时，不按组名猜测创建结果。
+    if target:
+        require(str(UUID(target)) == target and expected in (None, target), "section_conflict")
+        require(source in (None, target) and recipient in (None, target), "membership_changed")
+        require(source == target or backward or (log.get("section_created") and not log.get("source_moved")
+                                     and not expected), "source_moved")
+        require(recipient == target or not log.get("child_moved"), "child_moved")
+        require(source or not recipient or backward, "source_moved")
+    else:
+        require(not recipient, "child_moved")
+        require(not repair and not log.get("inflight"), "creation_unverified")
+        record(step="create", inflight="create")
         created = rpc("threadSection/create", {"name":topic})["section"]
         require(created["name"] == topic, "section_name")
         target = section({"section":created})
         require(target, "section_id")
-    for key in (old, child):
+        record(section_created=True, section_id=target, inflight=None)
+    if repair and not source and not recipient:
+        # 唯一可修复的空组是本次创建并记录了编号且仍存在的组。
+        cursor, seen = None, set()
+        while True:
+            page = rpc("threadSection/list", {"cursor":cursor, "limit":100})
+            if any(item["id"] == target for item in page["data"]):
+                break
+            cursor = page.get("nextCursor")
+            require(cursor and cursor not in seen, "section_missing")
+            seen.add(cursor)
+    record(section_id=target)
+    missing = []
+    for key, step in ((old, "source"), (child, "child")):
+        field = step + "_moved"
         if section(rows[key]) == target:
+            record(**{field:True})
+            continue
+        if log.get("inflight") == step:
+            raise GroupError("move_unverified")
+        missing.append(step)
+        if preview:
             continue
         current = pair()
         require(section(current[key]) is None and
                 section(current[child if key == old else old]) in
                 ((None, target) if key == old else (target,)), "membership_changed")
+        record(step=step, inflight=step)
         rpc("thread/section/move", {"threadId":key, "sectionId":target})
+        require(section(pair()[key]) == target, "unconfirmed")
+        record(**{field:True}, inflight=None)
+    if preview:
+        if rename and rows[old].get("name") == rename[0] and rename[0] != rename[1]:
+            require(log.get("inflight") != "title", "title_unconfirmed")
+            missing.append("title")
+        return missing
+    record(step="verify")
     after = pair()
     require(all(section(row) == target for row in after.values()), "unconfirmed")
-    # 只更新工具自己生成且用户未改过的标题。
+    record(membership_verified=True)
     if rename and after[old].get("name") == rename[0] and rename[0] != rename[1]:
+        require(log.get("inflight") != "title", "title_unconfirmed")
+        record(step="title", inflight="title")
         rpc("thread/name/set", {"threadId":old, "name":rename[1]})
-        require(pair()[old].get("name") == rename[1], "title_unconfirmed")
+        after = pair()
+        require(after[old].get("name") == rename[1] and
+                all(section(row) == target for row in after.values()), "title_unconfirmed")
+    record(step="done", inflight=None, title_updated=bool(rename and after[old].get("name") == rename[1]))
     return target

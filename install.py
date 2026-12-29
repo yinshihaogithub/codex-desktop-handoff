@@ -25,6 +25,7 @@ TARGET = HOME / "desktop-handoff"
 SRC = SOURCE / "src" if (SOURCE / "src").is_dir() else SOURCE
 SETTINGS = runpy.run_path(str(SRC / "settings.py"))
 VERSION = SETTINGS["VERSION"]
+MIGRATION = runpy.run_path(str(SRC / "migration.py"))
 BIN = None
 
 
@@ -32,7 +33,7 @@ def find_bin(explicit):
     """仅使用显式路径、已知应用包或系统路径中的 Codex。"""
     if explicit:
         candidate = Path(explicit).expanduser().resolve(strict=True)
-        require(candidate.is_file() and os.access(candidate, os.X_OK), "Invalid --codex-bin")
+        require(candidate.is_file() and os.access(candidate, os.X_OK), "Invalid --codex-bin / 指定的桌面程序无效")
         return str(candidate)
     for folder in (Path("/Applications"), Path.home() / "Applications"):
         for app in ("Codex.app", "ChatGPT.app"):
@@ -41,7 +42,7 @@ def find_bin(explicit):
                 if candidate.is_file() and os.access(candidate, os.X_OK):
                     return str(candidate)
     path = shutil.which("codex")
-    require(path, "Use --codex-bin to select the desktop Codex executable")
+    require(path, "Use --codex-bin to select the desktop Codex executable / 请用 --codex-bin 选择桌面程序")
     return path
 
 
@@ -49,7 +50,7 @@ HOOKS = HOME / "hooks.json"
 CONFIG = HOME / "config.toml"
 MANIFEST = TARGET / "installation.json"
 NAMES = {"UserPromptSubmit": "userPromptSubmit", "PostToolUse": "postToolUse", "Stop": "stop"}
-FILES = ("group.py", "settings.py", "handoff.py", "open.js", "archive.js", "install.py", "README.md")
+FILES = SETTINGS["PROGRAMS"]
 COMMAND = shlex.join([sys.executable, "-IS", str(TARGET / "handoff.py"), "hook"])
 
 
@@ -78,7 +79,7 @@ def blob(path):
         return None
     st = path.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid()
-            and path.resolve(strict=True) == path, "Unsafe file: " + path.name)
+            and path.resolve(strict=True) == path, "Unsafe file / 文件不安全 " + path.name)
     return path.read_bytes()
 
 
@@ -89,7 +90,7 @@ def fingerprint(content):
 def app_hooks():
     """给本地 app-server 的握手设定上限，超时由写入事务恢复本次变更。"""
     def expired(*_):
-        raise TimeoutError("Codex hooks/list timed out")
+        raise TimeoutError("Codex hooks/list timed out / 桌面钩子查询超时")
     old = signal.signal(signal.SIGALRM, expired)
     signal.alarm(12)
     try:
@@ -117,11 +118,11 @@ def query_hooks():
             for line in proc.stdout:
                 r = json.loads(line)
                 if r.get("id") == 2:
-                    require("result" in r, "桌面端 hooks/list 查询失败")
+                    require("result" in r, "hooks/list failed / 桌面端 hooks/list 查询失败")
                     entry = r["result"]["data"][0]
-                    require(not entry.get("errors"), "桌面端发现钩子配置错误")
+                    require(not entry.get("errors"), "Invalid hook configuration / 桌面端发现钩子配置错误")
                     return entry["hooks"]
-            raise RuntimeError("桌面端未返回 hooks/list 结果")
+            raise RuntimeError("Missing hooks/list result / 桌面端未返回 hooks/list 结果")
         finally:
             proc.stdin.close()
             try:
@@ -134,11 +135,11 @@ def matching(command, trusted, names):
     rows = [row for row in app_hooks() if row.get("command") == command
             and Path(row["sourcePath"]).resolve() == HOOKS and row["source"] == "user"]
     require(len(rows) == len(names) and {r["eventName"] for r in rows} == set(names.values()),
-            "Unexpected user hooks")
+            "Unexpected user hooks / 用户钩子与预期不符")
     for row in rows:
-        require(row["enabled"], "钩子已被禁用，安装器不会自行解除禁用")
+        require(row["enabled"], "Hook disabled. No changes made. / 钩子已被禁用，安装器不会自行解除禁用")
         if trusted:
-            require(row["trustStatus"] == "trusted", "钩子未受信任")
+            require(row["trustStatus"] == "trusted", "Untrusted hook / 钩子未受信任")
     return rows
 
 
@@ -151,25 +152,25 @@ def trust_only(raw, rows):
     for row in rows:
         key, value = row["key"], row["currentHash"]
         require(key.startswith(str(HOOKS) + ":") and re.fullmatch(r"sha256:[0-9a-f]{64}", value),
-                "桌面端的钩子标识或校验值异常")
+                "Invalid hook ID or hash / 桌面端的钩子标识或校验值异常")
         header = "[hooks.state." + json.dumps(key, ensure_ascii=False) + "]"
         setting = "trusted_hash = " + json.dumps(value)
         if key in states:
             start = re.search(r"(?m)^" + re.escape(header) + r"[ \t]*$", out)
-            require(start, "已有钩子配置布局不同，已停止以保护原配置")
+            require(start, "Unexpected config layout. Stopped to preserve settings. / 已有钩子配置布局不同，已停止以保护原配置")
             rest = out[start.end():]
             next_header = re.search(r"(?m)^[ \t]*\[", rest)
             end = next_header.start() if next_header else len(rest)
             body, n = re.subn(r'(?m)^([ \t]*trusted_hash[ \t]*=[ \t]*)"[^"]*"',
                               lambda m: m[1] + json.dumps(value), rest[:end])
-            require(n <= 1, "信任条目重复")
+            require(n <= 1, "Duplicate trust entry / 信任条目重复")
             if n == 0:
                 body = "\n" + setting + body
             out = out[:start.end()] + body + rest[end:]
         else:
             out += "\n" + header + "\n" + setting + "\n"
         states.setdefault(key, {})["trusted_hash"] = value
-    require(tomllib.loads(out) == expected, "配置语义检查失败")
+    require(tomllib.loads(out) == expected, "Configuration verification failed / 配置语义检查失败")
     return out.encode()
 
 
@@ -186,32 +187,33 @@ def program(name):
 
 def read_meta():
     raw = blob(MANIFEST)
-    require(raw is not None, "No installation. Run install first.")
+    require(raw is not None, "No installation. Run install first. / 请先安装")
     meta = json.loads(raw)
-    require(meta["command"] == COMMAND, "Use the same Python executable as the original installation")
+    require(meta["command"] == COMMAND, "Use the same Python executable as the original installation / 请使用安装时的 Python")
     names = set(meta["programs"])
-    old = set(FILES) - {"group.py"}
-    require(names in (set(FILES), old, old - {"settings.py"}, old - {"settings.py", "archive.js"}),
-            "Unknown installation format")
+    previous_files = set(FILES) - set(SETTINGS["MODULES"])
+    old = previous_files - {"group.py"}
+    require(names in (set(FILES), previous_files, old, old - {"settings.py"}, old - {"settings.py", "archive.js"}),
+            "Unknown installation format / 安装清单格式未知")
     for name, digest in meta["programs"].items():
-        require(fingerprint(blob(TARGET / name)) == digest, "Installed file changed: " + name)
+        require(fingerprint(blob(TARGET / name)) == digest, "Installed file changed / 已安装文件有变化 " + name)
     backup = Path(meta["backup"])
     require(backup.is_relative_to(HOME / "backups") and backup.resolve(strict=True) == backup,
-            "Invalid original backup")
+            "Invalid original backup / 原始备份无效")
     for name in ("config.toml", "hooks.json"):
-        require(fingerprint(blob(backup / name)) == meta["original"][name], "Original backup mismatch")
+        require(fingerprint(blob(backup / name)) == meta["original"][name], "Original backup mismatch / 原始备份不匹配")
     return meta
 
 
 def verify():
     meta = read_meta()
-    require(meta.get("version") == VERSION, "Different version. Run upgrade.")
+    require(meta.get("version") == VERSION, "Different version. Run upgrade. / 版本不同，请执行 upgrade")
     cfg = SETTINGS["load_config"](TARGET / "config.toml")
-    require(set(meta["programs"]) == set(FILES), "Incomplete installation")
+    require(set(meta["programs"]) == set(FILES), "Incomplete installation / 安装不完整")
     rows = matching(COMMAND, True, events(cfg))
-    require({r["key"]: r["currentHash"] for r in rows} == meta["trust"], "Trust records changed")
+    require({r["key"]: r["currentHash"] for r in rows} == meta["trust"], "Trust records changed / 信任记录有变化")
     return dict(version=VERSION, verified={r["eventName"]: r["trustStatus"] for r in rows},
-                paused=(TARGET / "PAUSED").exists(), settings=cfg)
+                paused=(TARGET / "PAUSED").exists(), settings={**cfg, "projects":len(cfg["projects"])})
 
 
 def doctor():
@@ -224,12 +226,13 @@ def doctor():
         version = re.search(r"\b\d+\.\d+\.\d+[.a-zA-Z0-9-]*", cli.stdout)
         info["codex"] = version[0] if version else "unknown"
         info["hooks_enabled"] = tomllib.loads(blob(CONFIG).decode()).get("features", {}).get("hooks", True)
-        require(info["hooks_enabled"], "Disabled hooks")
+        require(info["hooks_enabled"], "Disabled hooks / 钩子未启用")
         if info["installed"]:
             data = verify()
             info.update(verified=data["verified"], paused=data["paused"], options=data["settings"]["handoff"])
             states = [json.loads(blob(p)) for p in (TARGET / "state").glob("*.json")
                       if re.fullmatch(r"[0-9a-f-]{36}", p.stem)]
+            info["preflight"] = preflight(blob(TARGET / "config.toml"))
             info["observed"] = {key: sum(bool(s.get(key)) for s in states)
                                 for key in ("post_seen", "pre_seen", "pre_recognized", "pre_denied")}
             info["pending"] = {phase: sum(s.get("phase") == phase for s in states)
@@ -238,8 +241,8 @@ def doctor():
             app_hooks()
         info["ok"] = True
     except (ValueError, KeyError, TypeError, OSError, RuntimeError, subprocess.SubprocessError, AttributeError) as exc:
-        info.update(ok=False, error=type(exc).__name__, action="Check Python, config, Codex binary and hooks. Run verify if installed.")
-    print(json.dumps(info, indent=2))
+        info.update(ok=False, error=type(exc).__name__, action="Check Python, config, Codex binary and hooks. Run verify if installed. / 检查 Python、配置、桌面程序和钩子，已安装时请运行 verify")
+    print(json.dumps(info, ensure_ascii=False, indent=2))
     if not info["ok"]:
         raise SystemExit(1)
 
@@ -253,11 +256,11 @@ def remove_trust(raw, owned, previous):
     expected = tomllib.loads(raw.decode())
     out = raw.decode()
     for key, digest in owned.items():
-        require(trust_value(raw, key) == digest, "Trust value changed. Review before removing.")
+        require(trust_value(raw, key) == digest, "Trust value changed. Review before removing. / 信任值已变化，请核对后再移除")
         entry = expected["hooks"]["state"][key]
         header = "[hooks.state." + json.dumps(key, ensure_ascii=False) + "]"
         match = re.search(r"(?m)^" + re.escape(header) + r"[ \t]*$", out)
-        require(match, "Unsupported TOML layout. No changes applied.")
+        require(match, "Unsupported TOML layout. No changes applied. / 不支持此配置格式，未修改")
         end = re.search(r"(?m)^\s*\[", out[match.end():])
         stop = match.end() + end.start() if end else len(out)
         body = out[match.end():stop]
@@ -270,7 +273,7 @@ def remove_trust(raw, owned, previous):
             replacement = lambda m: m[2]
         body, n = re.subn(r'(?m)^([ \t]*trusted_hash[ \t]*=[ \t]*)"[^"]*"([ \t]*(?:#.*)?)$',
                           replacement, body)
-        require(n == 1, "Ambiguous trust table")
+        require(n == 1, "Ambiguous trust table / 信任表不明确")
         if entry:
             out = out[:match.end()] + body + out[stop:]
         else:
@@ -283,7 +286,7 @@ def remove_trust(raw, owned, previous):
         if doc.get("hooks") == {}:
             doc.pop("hooks")
         return doc
-    require(normalized(tomllib.loads(out)) == normalized(expected), "Unexpected TOML changes")
+    require(normalized(tomllib.loads(out)) == normalized(expected), "Unexpected TOML changes / 配置存在非预期变化")
     return out.encode()
 
 
@@ -294,14 +297,14 @@ def hook_bytes(original, remove, add):
     group = {"hooks": [{"type": "command", "command": COMMAND, "timeout": 8}]}
     for name in remove:
         groups = mapping[name]
-        require(groups.count(group) == 1, "Managed hook was modified: " + name)
+        require(groups.count(group) == 1, "Managed hook was modified / 受管钩子已修改 " + name)
         groups.remove(group)
         if not groups:
             del mapping[name]
     for name in add:
         groups = mapping.setdefault(name, [])
         require(not any(h.get("command") == COMMAND for g in groups for h in g.get("hooks", [])),
-                "Duplicate or unmanaged handoff command")
+                "Duplicate or unmanaged handoff command / 存在重复或非受管交接命令")
         groups.append(group)
     return json.dumps(obj, indent=2, ensure_ascii=False).encode()
 
@@ -311,7 +314,7 @@ def writes():
     """校验后逐项替换。失败时仅恢复仍与此次写入内容一致的文件。"""
     changes = []
     def put(path, old, new):
-        require(blob(path) == old, "Concurrent change: " + path.name)
+        require(blob(path) == old, "Concurrent change / 检测到并发修改 " + path.name)
         if old != new:
             write(path, new)
             changes.append((path, old, new))
@@ -327,26 +330,26 @@ def writes():
 def snapshot(label, data):
     root = HOME / "backups"
     root.mkdir(mode=0o700, exist_ok=True)
-    require(root.resolve() == root and root.stat().st_uid == os.getuid(), "Invalid backup root")
+    require(root.resolve() == root and root.stat().st_uid == os.getuid(), "Invalid backup root / 备份目录无效")
     path = Path(tempfile.mkdtemp(prefix="desktop-handoff-" + label + time.strftime("%Y%m%d-%H%M%S") + "-", dir=root))
     for name, content in data.items():
         if content is not None:
             write(path / name, content)
-            require(blob(path / name) == content, "Backup failed")
+            require(blob(path / name) == content, "Backup failed / 备份失败")
     return path
 
 
 def install(settings_raw):
     cfg = SETTINGS["parse"](settings_raw)
     if MANIFEST.exists():
-        require(blob(TARGET / "config.toml") == settings_raw, "Settings differ. Run upgrade --config FILE.")
-        require(all(blob(program(n)) == blob(TARGET / n) for n in FILES), "Source differs. Run upgrade.")
+        require(blob(TARGET / "config.toml") == settings_raw, "Settings differ. Run upgrade --config FILE. / 配置有变化，请用 upgrade --config FILE")
+        require(all(blob(program(n)) == blob(TARGET / n) for n in FILES), "Source differs. Run upgrade. / 程序有变化，请执行 upgrade")
         return verify()
-    require(not TARGET.exists(), "Unmanaged installation directory")
+    require(not TARGET.exists(), "Unmanaged installation directory / 目录不属于本工具管理")
     original = {p.name: blob(p) for p in (CONFIG, HOOKS)}
     config = original["config.toml"]
     require(config and tomllib.loads(config.decode()).get("features", {}).get("hooks", True),
-            "A Codex config with hooks enabled is required")
+            "A Codex config with hooks enabled is required / 需要已启用钩子的 Codex 配置")
     names = events(cfg)
     hooks = hook_bytes(original["hooks.json"], (), names)
     backup = snapshot("original-", original)
@@ -355,7 +358,7 @@ def install(settings_raw):
         with writes() as put:
             contents = {n: blob(program(n)) for n in FILES}
             for n, raw in contents.items():
-                require(raw is not None, "Missing source file: " + n)
+                require(raw is not None, "Missing source file / 源文件缺失 " + n)
                 put(TARGET / n, None, raw)
             put(TARGET / "config.toml", None, settings_raw)
             put(HOOKS, original["hooks.json"], hooks)
@@ -376,6 +379,23 @@ def install(settings_raw):
         raise
 
 
+def preflight(selected, *, remove=False):
+    """预检只读，升级时持锁重新检查。历史记录在下次真实写入时迁移。"""
+    folder = TARGET / "state"
+    if folder.exists() or folder.is_symlink():
+        require(folder.is_dir() and folder.resolve() == folder and folder.stat().st_uid == os.getuid()
+                and not folder.stat().st_mode & 0o077, "Unsafe state directory / 状态目录不安全")
+    mode = None
+    if not remove:
+        require(selected is not None, "First migration requires --config FILE / 首次迁移请提供配置文件")
+        mode = SETTINGS["parse"](selected)["handoff"]["history_mode"]
+    counts = MIGRATION["inspect_records"](folder, mode, blob)
+    blocked = counts["recovering"] or (remove and sum(counts[k] for k in ("unknown", "created", "bound")))
+    return dict(schema_version=MIGRATION["SCHEMA_VERSION"], states=counts, blocked=bool(blocked),
+                action="Review pending tasks in their source chats / 在原会话重新确认待办"
+                if counts["review_required"] else None)
+
+
 def update(remove, settings_raw):
     """升级和卸载共用原始清单、并发检查和最小配置合并。保留全部用户状态。"""
     meta_raw = blob(MANIFEST)
@@ -384,23 +404,22 @@ def update(remove, settings_raw):
     state = TARGET / "state"
     state.mkdir(mode=0o700, exist_ok=True)
     require(state.resolve() == state and state.stat().st_uid == os.getuid() and not state.stat().st_mode & 0o077,
-            "Invalid state directory")
-    require(not (state / ".lock").is_symlink(), "Unsafe lock")
+            "Invalid state directory / 状态目录无效")
+    require(not (state / ".lock").is_symlink(), "Unsafe lock / 状态锁不安全")
     with (state / ".lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        require(blob(MANIFEST) == meta_raw, "Installation changed")
-        for path in state.glob("*.json"):
-            if re.fullmatch(r"[0-9a-f-]{36}", path.stem):
-                phase = json.loads(blob(path)).get("phase")
-                require(phase not in ("claimed", "recovering"), "Pending receipt or recovery. Inspect status.")
+        require(blob(MANIFEST) == meta_raw, "Installation changed / 安装记录有变化")
         old = {n:blob(TARGET / n) for n in meta["programs"]}
-        require(all(fingerprint(d) == meta["programs"][n] for n,d in old.items()), "Program changed")
+        require(all(fingerprint(d) == meta["programs"][n] for n,d in old.items()), "Program changed / 程序文件有变化")
         old_settings = blob(TARGET / "config.toml")
+        selected = settings_raw if settings_raw is not None else old_settings
+        plan = preflight(selected, remove=remove)
+        require(not plan["blocked"], "Pending recovery or delivery / 请先核实接管或创建结果")
         conf, hooks = blob(CONFIG), blob(HOOKS)
         prior_names = meta.get("events", NAMES)
         rows = matching(COMMAND, True, prior_names)
         owned = {r["key"]:r["currentHash"] for r in rows}
-        require(meta.get("trust", owned) == owned, "Hook positions or hashes changed")
+        require(meta.get("trust", owned) == owned, "Hook positions or hashes changed / 钩子位置或校验值有变化")
         previous = meta.get("previous")
         if previous is None:
             previous = {k:trust_value(blob(original / "config.toml"), k) for k in owned}
@@ -418,18 +437,16 @@ def update(remove, settings_raw):
                 put(CONFIG, conf, new_conf)
                 put(HOOKS, hooks, new_hooks)
                 require(not any(row.get("command") == COMMAND for row in app_hooks()),
-                        "Managed hooks still visible")
-                require(blob(MANIFEST) == meta_raw, "Installation changed")
+                        "Managed hooks still visible / 受管钩子仍然存在")
+                require(blob(MANIFEST) == meta_raw, "Installation changed / 安装记录有变化")
                 TARGET.rename(saved / "removed")
             return {"uninstalled": True, "retained": str(saved)}
-        selected = settings_raw if settings_raw is not None else old_settings
-        require(selected is not None, "First migration requires --config FILE and --accept-hooks")
         names = events(SETTINGS["parse"](selected))
         programs = {n: blob(program(n)) for n in FILES}
-        require(all(programs.values()), "Incomplete release")
+        require(all(programs.values()), "Incomplete release / 发布包不完整")
         if (programs == old and selected == old_settings and names == prior_names
                 and meta.get("version") == VERSION and meta.get("codex_bin") == BIN):
-            return verify()
+            return {**verify(), "preflight": plan}
         archived_meta = dict(meta, settings_sha256=fingerprint(old_settings))
         saved = snapshot("upgrade-", {**old, "installation.json":json.dumps(archived_meta, indent=2).encode(),
                                       "handoff-config.toml":old_settings})
@@ -450,35 +467,42 @@ def update(remove, settings_raw):
                         previous[row["key"]] = trust_value(new_conf, row["key"])
                 put(CONFIG, conf, trust_only(new_conf, [r for r in rows if r["key"] not in owned]))
             else:
-                require(blob(CONFIG) == conf and blob(HOOKS) == hooks, "Configuration changed")
+                require(blob(CONFIG) == conf and blob(HOOKS) == hooks, "Configuration changed / 配置已变化")
             meta.update(version=VERSION, codex_bin=BIN, upgraded=True, events=names, settings_sha256=fingerprint(selected),
                         programs={n:fingerprint(d) for n,d in programs.items()},
                         previous={r["key"]: previous[r["key"]] for r in rows},
                         trust={r["key"]:r["currentHash"] for r in rows})
             put(MANIFEST, meta_raw, json.dumps(meta, indent=2).encode())
-            return {**verify(), "snapshot":str(saved)}
+            return {**verify(), "snapshot":str(saved), "preflight":plan}
 
 
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description="Codex Desktop Handoff " + VERSION)
-    parser.add_argument("action", choices=["install", "upgrade", "uninstall", "verify", "doctor", "check-config"])
+    parser.add_argument("action", choices=["install", "upgrade", "uninstall", "verify", "doctor", "preflight", "check-config"])
     parser.add_argument("--config", type=Path, help="Reviewed handoff TOML, never the global Codex config")
     parser.add_argument("--accept-hooks", action="store_true", help="Trust the reviewed commands and selected options")
     parser.add_argument("--codex-bin", help="Absolute path to the Codex binary bundled with the desktop app")
     opts = parser.parse_args()
-    require(sys.version_info >= (3,11), "Python 3.11+ required")
+    require(sys.version_info >= (3,11), "Python 3.11+ required / 需要 Python 3.11 以上版本")
     settings = blob(opts.config.resolve(strict=True)) if opts.config else None
     if settings is not None:
         SETTINGS["parse"](settings)
     if opts.action == "check-config":
-        require(settings is not None, "Provide --config FILE")
+        require(settings is not None, "Provide --config FILE / 请指定 --config FILE")
         print("Valid settings")
         return
     if sys.platform != "darwin" and opts.action in ("install", "upgrade", "uninstall"):
-        raise RuntimeError("This preview supports macOS desktop installations only")
-    require(HOME.is_dir() and HOME.stat().st_uid == os.getuid() and HOME != Path("/"), "Invalid Codex home")
-    require(not TARGET.is_symlink(), "Invalid installation path")
+        raise RuntimeError("This preview supports macOS desktop installations only / 此预览版仅支持 macOS 桌面安装")
+    require(HOME.is_dir() and HOME.stat().st_uid == os.getuid() and HOME != Path("/"), "Invalid Codex home / Codex 目录无效")
+    require(not TARGET.is_symlink(), "Invalid installation path / 安装路径无效")
+    if opts.action == "preflight":
+        read_meta()
+        plan = preflight(settings if settings is not None else blob(TARGET / "config.toml"))
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+        if plan["blocked"]:
+            raise SystemExit(1)
+        return
     global BIN
     BIN = find_bin(opts.codex_bin)
     if opts.action == "doctor":
@@ -488,18 +512,18 @@ def main():
         print(json.dumps(verify(), indent=2))
         return
     if opts.action != "uninstall":
-        require(opts.accept_hooks, "Review the code and settings first. Pass --accept-hooks to opt in.")
+        require(opts.accept_hooks, "Review the code and settings first. Pass --accept-hooks to opt in. / 核对代码和配置后，通过 --accept-hooks 授权")
     if opts.action == "install":
-        require(settings is not None, "Provide --config FILE")
-    require(not (HOME / ".desktop-handoff.lock").is_symlink(), "Invalid installation lock")
+        require(settings is not None, "Provide --config FILE / 请指定 --config FILE")
+    require(not (HOME / ".desktop-handoff.lock").is_symlink(), "Invalid installation lock / 安装锁无效")
     with (HOME / ".desktop-handoff.lock").open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = install(settings) if opts.action == "install" else update(opts.action == "uninstall", settings)
-        print(json.dumps(result, indent=2))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, KeyError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError) as exc:
-        sys.exit(str(exc) if isinstance(exc, (RuntimeError, ValueError)) else f"Operation aborted: {type(exc).__name__}")
+        sys.exit(str(exc) if isinstance(exc, (RuntimeError, ValueError)) else f"Operation aborted / 操作中止 {type(exc).__name__}")

@@ -8,4 +8,11 @@
 
 交接摘要会进入接手模型的上下文。请核对桌面端当前模型服务商，涉及敏感项目时先暂停。安装备份可能含有私密配置。自动清理不碰原始聊天记录、项目文件和卸载留档。发现清理异常时先暂停，再检查本地记录。
 
-In group mode, the local helper stores a short topic, generated title, section identifier and grouping outcome in its private state. It requests only the two chat records by ID and does not request turn contents. The desktop client controls the visibility and synchronization of sidebar metadata. The install manifest records the selected local Codex executable path.
+In group mode, the local helper stores a short topic, generated title, section identifier and grouping outcome in its private state. Grouping requests chat metadata by exact pair and does not request turn contents. Repairing a recorded empty section also checks the local list of section IDs. The desktop client controls the visibility and synchronization of sidebar metadata. The install manifest records the selected local Codex executable path.
+
+
+`diagnose`, `chain`, `dashboard` and group repair can reveal private thread and section identifiers. The HTML dashboard uses no network resources or scripts. Treat it as private. A reused source can retain earlier summary versions under its private `summaries` directory. Branch records and those versions are excluded from automatic pruning.
+
+`show-verify` outputs a one-use workflow containing sensitive local identifiers and the original receipt marker. Run it only in the original source chat. Its desktop read checks the first item of the returned recipient turn against the exact command. It requests no tool outputs and does not print or save the message body. Desktop tool results can still enter model context. Do not share the generated script, command output, project limits or report files publicly.
+
+异常核验需要读取指定接手方的交接指令，可能进入模型上下文。面板、诊断、分组回执及核验脚本仅供本机使用。旧分支摘要可能长期保留，使用共享设备时请单独检查。

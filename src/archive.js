@@ -2,13 +2,13 @@
 const oldId = "__SOURCE__";
 const localHandoff = __COMMAND__;
 const auth = await tools.exec_command({cmd:localHandoff+" archive-check "+oldId});
-if (auth.exit_code!==0) throw Error("无本次归档许可，保留旧会话");
+if (auth.exit_code!==0) throw Error("Archive not authorized / 无本次归档许可，保留旧会话");
 const ref = JSON.parse(auth.output);
 if (!oldId || ref.old!==oldId || !ref.child || ref.child===oldId || !ref.turn)
-  throw Error("交接关系异常，保留旧会话");
+  throw Error("Unverified pair / 交接关系异常，保留旧会话");
 const args = {threadId:oldId,hostId:"local"};
 const decoded = r=>{
-  if (!r || r.isError) throw Error("桌面端未确认");
+  if (!r || r.isError) throw Error("Desktop did not confirm / 桌面端未确认");
   return r.structuredContent ?? JSON.parse(r.content[0].text);
 };
 const inspect = async()=>{
@@ -30,10 +30,10 @@ try {
   if (["done","recheck"].includes(state) && typeof tools.mcp__codex_app__set_thread_archived==="function") {
     // 等待期间可能暂停、变更交接文件或收到新消息。提交前同时复查本地状态和旧会话。
     const check=await tools.exec_command({cmd:localHandoff+" archive-recheck "+oldId});
-    if (check.exit_code!==0) throw Error("交接条件已变化");
+    if (check.exit_code!==0) throw Error("Handoff changed / 交接条件已变化");
     const now=JSON.parse(check.output);
     if (now.old!==oldId || now.child!==ref.child || now.turn!==ref.turn || await inspect()!=="done")
-      throw Error("来源会话已变化");
+      throw Error("Source changed / 来源会话已变化");
     outcome="unconfirmed";
     const response=await tools.mcp__codex_app__set_thread_archived({...args,source:"codex",archived:true});
     if (response && !response.isError) {

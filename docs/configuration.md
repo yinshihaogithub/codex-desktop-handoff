@@ -1,18 +1,19 @@
 # Configuration / 配置
 
-Use a private copy of [the complete TOML](../examples/config.toml). Keep all sections. Unknown, missing, incorrectly typed and inconsistent options are rejected. Apply an edited file with `python3 -IS install.py upgrade --config local.toml --accept-hooks`. Changing the pre-tool guard this way also changes hook registration. The installed file is located under `$CODEX_HOME/desktop-handoff/config.toml`, separate from Codex's own configuration.
+Use a private copy of [the complete TOML](../examples/config.toml). Keep all standard sections. Versioned presets start with `config_version = 1`. Unknown, missing, incorrectly typed and inconsistent options are rejected. Apply an edited file with `python3 -IS install.py upgrade --config local.toml --accept-hooks`. Changing the pre-tool guard this way also changes hook registration. The installed file is located under `$CODEX_HOME/desktop-handoff/config.toml`, separate from Codex's own configuration.
 
 | Section | Keys | Meaning / 含义 |
 |---|---|---|
 | handoff | enabled, auto_create, history_mode | 启用钩子、申请新会话、选择历史会话处理方式 |
 | handoff | max_rounds, parallel_max_rounds, max_context_tokens | 默认单独 78 次、存在活跃子代理 65 次、主线程上下文 180000。任意条件可触发 |
+| handoff | bind_timeout_seconds | 接手等待来源确认的秒数，整数 1 至 300，默认 30。超时不重建 |
 | handoff | persistent_effort | stop 保留原任务，ultra 明确允许转换 |
 | handoff | reminder_interval | 未完成交接时每增加多少个响应再次提醒，默认 3 |
 | handoff | pre_tool_guard | 实验性。只在已请求交接的同一轮拒绝明确识别的 spawn_agent 和 apply_patch。默认关闭 |
 | agents | wait_seconds, wrap_wait_seconds | 等待提示默认 20 秒和 10 秒，不强制中断正在运行的调用 |
 | checkpoint | enabled, thresholds | 保存提示及检查点写入开关。默认 40、55 次。列表按正整数升序排列 |
 | forecast | enabled, window_seconds, reserve_seconds, per_agent_seconds | 最近 5 个变化样本，至少 3 个且跨度达到 5 秒。默认 120 秒窗口、12 秒基础预留，最多 6 个活跃代理各增加 4 秒 |
-| display | language, show_progress | en 或 zh-CN 控制模型提示和进度文字。部分底层诊断为中文。关闭展示不关闭计数 |
+| display | language, show_progress | en 或 zh-CN 控制模型提示和进度文字。交接诊断按语言展示，安装器和桌面脚本提供双语错误。关闭展示不关闭计数 |
 | cleanup | enabled | 默认关闭。开启后每天首个有效主会话事件尝试清理 |
 | cleanup | handoff_retention_days, state_retention_days | 已接手且确认归档满 7 天删除私有摘要和检查点，满 30 天精简状态。保留接力关系 |
 | cleanup | checkpoint_versions, backup_versions, temporary_hours | 正常完成的历史检查点和可核验升级备份各留 3 份，临时文件留 24 小时 |
@@ -35,4 +36,24 @@ The local desktop app-server must support `thread/list` with included IDs, `thre
 
 新旧配置不能混用。v0.1 的 `auto_archive = true` 等价于 `history_mode = "archive"`，false 等价于 `"keep"`。切换时请先完成正在交接的任务，移除旧键，用新配置升级。分组模式下，交接时把命令中的 TOPIC 换成 2 至 40 字的脱敏标题，只用文字、数字、空格和短横线。标题不得含机密、个人信息或路径。
 
-查看来源会话的 `status` 中的 `group_result` 和接手会话的 `group_receipt`。只有 `confirmed` 表示已核对两段属于同一组。若状态为 `pending`、`unconfirmed` 或提示回执写入失败，请检查侧栏。若桌面接口不支持、分组发生冲突或写入中断，可能已有空组或部分移动。不要重复创建或接手。两段保持未归档，接手方可继续任务。
+查看来源会话的 `status` 中的 `group_result` 和接手会话的 `group_receipt`。只有 `confirmed` 表示已核对两段属于同一组。若状态为 `pending`、`unconfirmed` 或提示回执写入失败，请检查侧栏。若桌面接口不支持、分组发生冲突或写入中断，可能已有空组或部分移动。不要重复创建或接手。两段保持未归档，接手方可继续任务。可按[修复说明](troubleshooting.md)先预览缺失步骤。
+
+
+## Project limits / 项目阈值
+
+Append a table to your private preset for each exact, canonical original project root. Replace the sample path. Subdirectories do not inherit it. A transferred chat uses the original root even if the desktop gives it a temporary directory. Only the three limits below can differ per project. Other keys and relative paths are rejected. Keep the parallel limit at or below the solo limit.
+
+```toml
+[projects."/example/workspace"]
+max_rounds = 60
+parallel_max_rounds = 50
+max_context_tokens = 140000
+```
+
+只在私有配置中填写本机真实路径。按原工作目录精确匹配，不自动读取项目仓库提供的配置。只覆盖表中写出的阈值，其他值沿用全局配置。创建、归档、分组、清理和思考强度转换权限无法由项目配置扩大。
+
+## Compatibility / 版本迁移
+
+An unversioned preset retains its options and uses 30 seconds when the old timeout field is absent. Legacy boolean archive settings are normalized on read. New versioned presets require the timeout. Unsupported config and state versions stop upgrade. `preflight` reports counts without writing thread records. State schema 1 is persisted on the next normal write. Unverifiable pending requests require a new review and summary. A mode change also invalidates the staged request.
+
+预检只读取记录，不会替用户执行旧任务。标为 `review_required` 的申请失去旧创建权。回到原会话后，按最新用户意图决定是否继续。跨版本升级保留已领取记录的创建风险，无法核实发送结果时禁止另建。正在执行的异常接管会阻止升级，尚未确认的创建或绑定会阻止卸载。
