@@ -56,7 +56,7 @@ const noteHandoff = effortHandoff==="persistent"
 // 统一段号、空白和长度，疑似路径、链接、联系方式或密钥不进入后续标题。
 const baseTitleHandoff = (originHandoff.title || "").normalize("NFC")
   .replace(/\s+/gu," ").trim().replace(/^(?:(?:接续\s*·\s*|\[Part \d+\]\s*|【第\s*\d+\s*段】\s*))+/iu,"").trim();
-const sensitiveHandoff = /[\/\\@]|\d{11}|(?:sk-|ghp_|github_pat_|password|token|secret|api[_-]?key)|[\p{Cc}\p{Cf}]/iu;
+const sensitiveHandoff = /[\/\\@]|\d{11}|(?:(?<![a-z0-9])sk-|ghp_|github_pat_|password|token|secret|api[_-]?key)|[\p{Cc}\p{Cf}]/iu;
 const topicHandoff = baseTitleHandoff && !sensitiveHandoff.test(baseTitleHandoff)
   ? Array.from(baseTitleHandoff).slice(0,48).join("").trimEnd() : (englishHandoff?"Handoff":"项目开发");
 const payloadHandoff = {

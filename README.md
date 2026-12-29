@@ -4,7 +4,7 @@
 
 A local macOS helper for long Codex Desktop tasks. It counts distinct responses across the main thread and its agents, tracks recent context usage and asks the assistant to save short checkpoints. With explicit opt-in it can request a fresh conversation, resume from a summary and assign related chats to one local project, manage a section or archive the previous chat after verification.
 
-**0.5.0 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
+**0.5.1 preview · Unofficial · macOS · Python 3.11+ · No pip packages.** Desktop tools, log fields and the local index can change. Model cooperation is required. A threshold is a request to hand off, never a hard quota guarantee.
 
 New transfers start with a link to the previous chat and three short lines covering completed work, actual checks and the next step. The assistant writes these separately. The full five-section handoff stays in private storage until the recipient verifies it. Older requests retain the instruction to recap after receipt.
 

@@ -1,6 +1,6 @@
 # Data and consent / 数据与授权
 
-- User-level command hooks read local desktop session logs and the thread index. The helper stores usage metadata, hashed response and recent tool call IDs, paths, turn relationships, timing, counters and user-reviewed handoff settings. It does not need an API key. No telemetry or standalone network client is included.
+- User-level command hooks read local desktop session logs and the thread index. The helper stores usage metadata, hashed response and tool call IDs, paths, turn relationships, timing, counters and user-reviewed handoff settings. It does not need an API key. No telemetry or standalone network client is included.
 - The assistant writes summaries to private per-thread files under `desktop-handoff/state/`. The receiving assistant reads the summary into its model context. The desktop app and its configured model provider handle that context and normal tool output. Creating a thread can incur model usage.
 - Do not include transcripts, personal information, customer data, credentials, code or raw logs in summaries. Pattern checks are incomplete. Permissions are not disk encryption. Backups of user settings can contain confidential values.
 - Installation changes user hooks and trust records. The execution scope covers local desktop projects using the same Codex home. The pre-tool guard, automated thread creation, project assignment, grouping, archiving, effort conversion and cleanup require explicitly selected options.
@@ -28,3 +28,7 @@ In project mode the local app-server reads project and chat metadata, can create
 The `history` export includes thread links, IDs, saved usage, local project status and separately written recap lines. It never opens the full handoff or checkpoints. The links can open chats in the desktop app. The report contains no scripts or external resources. Files you export are outside automatic cleanup. `read-previous` returns the full verified document to the original recipient and can expose it again to the model provider.
 
 三行总结在发出前保存在本地状态，已登记发送的总结随状态保留。默认关闭清理。启用后，仅对符合归档条件的记录按设置清理，默认满 7 天删除文档，满 30 天精简状态并移除三行总结。历史分支、项目记录和无法核实的状态可能长期保留。暂停仍可导出历史和查看元数据，不能取回完整正文或补写确认。请在私有目录中生成报告，妥善处理旧导出、备份和卸载留档。
+
+Tool call hashes now cover the observed log history instead of only its last 100 calls. The helper retains per-file hash sets, count floors and response coverage to detect replayed prefixes and preserve uncertain counts across replacement. These records contain no tool arguments, outputs or message bodies. Their retention follows the containing thread state.
+
+工具调用只保存编号的哈希，用于日志重放去重。新版本不再只保留最近百个编号，因此长会话的私有状态文件可能增大。原始工具参数、执行结果和聊天正文不会为计数而复制到该文件。

@@ -16,4 +16,4 @@ Project mode requires a local app-server supporting `project/list`, `project/rea
 
 In 0.5, the desktop scripts can query the recent list up to three times, waiting 250 ms and then 750 ms. Local commands that return a process ID use up to three 5-second output collections on that process. No timeout authorizes replay. Late verification follows at most four item cursors after the initial page, with the same thread and turn IDs. Missing or conflicting evidence stops the bind.
 
-升级演练覆盖 v0.1、v0.2、v0.3.1 和 v0.4.0，检查暂停、设置、信任记录和私有状态。七段连续接力使用隔离的本机服务、回环模拟模型、合成的桌面来源和用量事件。该演练没有操作真实聊天或验证桌面侧栏渲染。
+升级演练覆盖 v0.1、v0.2、v0.3.1、v0.4.0 和 v0.5.0，检查暂停、设置、信任记录和私有状态。七段连续接力使用隔离的本机服务、回环模拟模型、合成的桌面来源和用量事件。该演练没有操作真实聊天或验证桌面侧栏渲染。

@@ -132,3 +132,9 @@ python3 -IS "$helper" group-repair SOURCE_UUID CHILD_UUID --apply
 Read `step`, `inflight`, `error`, `section_created`, `source_moved`, `child_moved`, `membership_verified` and `title_updated` together. A title may stay unchanged because it was manually edited. A move that was sent but cannot be verified is never repeated. If creation may have succeeded without a recorded section ID, inspect the sidebar manually. Names alone do not identify a section.
 
 修复只处理双向确认的前后两段。历史 `keep` 段可以沿用来源现有分组，也可依据后继段已记录且仍属实的分组向前补齐。没有可靠分组编号时，先人工核对侧栏。移组结果不明、手动移出、已归档、成员冲突时不会强行覆盖。分组扫描只读，只有 `--apply` 会写入。每次只修一对，完成后重新扫描。
+
+## Usage estimates / 计数偏高或回退
+
+Check `count_source`, the estimate marker and the saved phase. Complete response-ID batches should count each response once regardless of parallel tool count. If an earlier snapshot had no IDs, the helper retains an estimate until enough identifiers cover the old evidence. Unknown message boundaries cannot establish an exact count. Existing `requested` or `ready` transfers still require review of the latest task before proceeding.
+
+v0.5.1 修复了完整并行批次被多算、日志替换后工具估算回退，以及跨分段前缀重放重复计数。旧版错误缓存会从可核实日志重建。不要手改交接状态消除提示。若日志缺失或无法关联响应编号，保留估算并先检查原始记录是否完整。

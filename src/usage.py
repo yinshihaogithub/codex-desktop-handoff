@@ -40,7 +40,7 @@ class Usage:
                 if not call or call not in s["recent"]:
                     s["calls"] += 1
                     if call:
-                        s["recent"] = (s["recent"] + [call])[-100:]
+                        s["recent"][call] = True
         elif typ == "token_usage_record" and p.get("thread_id", key) == key:
             usage = p.get("usage") or {}
         elif typ == "event_msg" and kind == "token_count":
@@ -139,28 +139,55 @@ class Usage:
             return
         p = rec.get("payload") or {}
         response = p.get("response_id")
-        if (not isinstance(response, str) or not response or p.get("thread_id") != thread
-                or p.get("session_id") != root):
+        if p.get("thread_id") != thread or p.get("session_id") != root:
+            return
+        if not isinstance(response, str) or not response:
+            cursor["unidentified"] = True
             return
         # 仅保存不可逆的响应标识摘要。主子记录重复时主记录优先。
         digest_id = hashlib.sha256(response.encode()).hexdigest()
         if thread == root or digest_id not in meter["ids"]:
             meter["ids"][digest_id] = thread == root
         cursor["coverage"][digest_id] = True
-        cursor["at_id"] = max(cursor["messages"], cursor["calls"])
 
-    def update_estimate(self, meter, path, cursor):
-        """同一响应可同时有消息和工具调用。只用本段去重后的编号判断是否已补齐。"""
+    def update_estimate(self, meter, path, cursor, thread):
+        """只为已观察到的缺号历史估算，完整编号的一个响应可包含任意多个工具调用。"""
         slot = hashlib.sha256(path.name.encode()).hexdigest()
+        counter = meter.setdefault("counter_files", {}).setdefault(
+            slot, dict(thread=thread, calls={}, ids={}, messages=0, call_floor=0, legacy=False, unidentified=False))
+        counter["calls"].update(dict.fromkeys(cursor.get("recent", ()), True))
+        counter["ids"].update(cursor.get("coverage", {}))
+        counter["messages"] = max(counter["messages"], cursor.get("messages", 0))
+        counter["call_floor"] = max(counter["call_floor"], cursor.get("calls", 0), len(counter["calls"]))
+        actions = counter["messages"] + counter["call_floor"]
+        counter["unidentified"] |= cursor.get("unidentified", False)
+        # 旧版仅缓存最近百次工具编号。已有估算不能因文件替换而降低，重读只补去重证据。
+        if (not cursor.get("coverage") and cursor.get("messages", 0) + cursor.get("calls", 0)
+                or counter["unidentified"]):
+            counter["legacy"] = True
+        known = len(counter["ids"])
+        if not counter["unidentified"] and known >= max(counter["messages"], counter["call_floor"]):
+            counter["legacy"] = False
         estimates = meter.setdefault("estimates", {})
-        known = len(cursor["coverage"])
-        messages, calls = cursor["messages"], cursor["calls"]
-        # 正常日志的最后一次调用可能先于编号到达。单次延迟不使已有精确采样反复失效。
-        lag = int(known > 0 and max(messages, calls) > cursor["at_id"])
-        if max(messages, calls) > known + lag:
-            estimates[slot] = messages + calls
+        if counter["legacy"]:
+            estimates[slot] = max(actions, known, 1)
         else:
             estimates.pop(slot, None)
+
+    def estimated_total(self, meter):
+        """同一线程的日志分段可能复制前缀，重复工具编号只计算一次。"""
+        calls = set()
+        other = 0
+        estimates = meter.get("estimates", {})
+        for slot, estimate in estimates.items():
+            counter = meter.get("counter_files", {}).get(slot)
+            if counter is None:
+                # 尚未找到的旧分段只保留已有估算，不假定其编号与别段重叠。
+                other += estimate
+                continue
+            calls.update((counter["thread"], call) for call in counter["calls"])
+            other += counter["messages"] + counter["call_floor"] - len(counter["calls"])
+        return max(len(calls) + other, max(estimates.values(), default=0))
 
     def scan_related(self, key, meter, files, active, main):
         """其他分段只补充响应编号，不能覆盖当前主日志的上下文、工作目录或思考强度。"""
@@ -193,12 +220,14 @@ class Usage:
                     st = os.fstat(f.fileno())
                     identity = [st.st_dev, st.st_ino]
                     cursor = cursors.get(slot, {})
+                    if "coverage" in cursor:
+                        self.update_estimate(meter, path, cursor, thread)
                     if (cursor.get("file") == identity and "running" in cursor and "coverage" in cursor
-                            and f.tell() <= cursor["offset"] <= st.st_size):
+                            and isinstance(cursor.get("recent"), dict) and f.tell() <= cursor["offset"] <= st.st_size):
                         f.seek(cursor["offset"])
                     else:
                         cursor = cursors[slot] = dict(file=identity, offset=f.tell(), running=None,
-                                                     coverage={}, messages=0, calls=0, recent=[])
+                                                     coverage={}, messages=0, calls=0, recent={})
                     while line := f.readline():
                         if not line.endswith(b"\n"):
                             meter["incomplete"] = True
@@ -215,7 +244,7 @@ class Usage:
                             else:
                                 self.track_usage(rec, meter, key, thread, cursor)
                         cursor["offset"] = f.tell()
-                    self.update_estimate(meter, path, cursor)
+                    self.update_estimate(meter, path, cursor, thread)
                     if os.fstat(f.fileno()).st_size != cursor["offset"]:
                         meter["incomplete"] = True
                         if thread != key:
@@ -301,7 +330,7 @@ class Usage:
         return {}
 
     def scan(self, event, key, state, files=None):
-        """每次只读新增的完整 JSONL 行。会话文件替换或缩短时重算。"""
+        """增量读取完整 JSONL 行。文件替换时重读，并保留已核实的计数证据。"""
         path = Path(event["transcript_path"])
         with self.open_rollout(path) as (f, m):
             # 桌面 create_thread 的接手方为 agent_created_thread，须已有 receive 登记。
@@ -324,9 +353,13 @@ class Usage:
             s = state.get("stats", {})
             meter = state["meter"]
             meter.pop("incomplete", None)
-            if "coverage" not in s or "life" not in s or s.get("file") != identity or not f.tell() <= s.get("offset", 0) <= st.st_size:
+            slot = hashlib.sha256(path.name.encode()).hexdigest()
+            if "coverage" in s and (s.get("file") == identity or s.get("slot") == slot):
+                self.update_estimate(meter, path, s, key)
+            if ("coverage" not in s or not isinstance(s.get("recent"), dict) or "life" not in s
+                    or s.get("file") != identity or not f.tell() <= s.get("offset", 0) <= st.st_size):
                 state.pop("effort", None)
-                s = dict(file=identity, offset=f.tell(), messages=0, calls=0, tokens=0, recent=[], life=[None, None], coverage={})
+                s = dict(file=identity, slot=slot, offset=f.tell(), messages=0, calls=0, tokens=0, recent={}, life=[None, None], coverage={})
             f.seek(s["offset"])
             while line := f.readline():
                 if not line.endswith(b"\n"):
@@ -354,8 +387,8 @@ class Usage:
             self.scan_related(key, meter, files, path, m)
             if f.tell() != s["offset"] or os.fstat(f.fileno()).st_size != s["offset"]:
                 meter["incomplete"] = True
-            self.update_estimate(meter, path, s)
-            meter["estimate"] = sum(meter["estimates"].values())
+            self.update_estimate(meter, path, s, key)
+            meter["estimate"] = self.estimated_total(meter)
             state.pop("snapshot_stale", None)
             state["stats"] = s
             return s

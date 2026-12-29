@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 — Preview
+
+- Count complete numbered response batches independently of the number of parallel tool calls. Mark explicit missing response IDs as estimated.
+- Preserve observed tool call evidence when logs are replaced or truncated. Deduplicate hashed call IDs beyond the previous 100-item window and across copied segments of the same thread.
+- Preserve ordinary titles such as task-runner. Keep existing checks for paths and likely credentials.
+- Rebuild old counting cursors from verified logs while retaining transfer state and pause settings. Extend offline regressions for complete, delayed, duplicated, missing and replayed records.
+
 ## 0.5.0 — Preview
 
 - Add a private offline `history` view with chat links, saved recap lines and project receipt status. Older transfers without recap lines stay blank.

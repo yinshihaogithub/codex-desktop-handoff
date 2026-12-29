@@ -22,6 +22,13 @@ async function test(mode){
     if (mode==="managed-mismatch")project.path="/other";
     old.cwd="/temp";
   }
+  const titleTests={
+    "title-task-runner":["task-runner","task-runner"],
+    "title-task-runner-suffix":["Add task-runner tests","Add task-runner tests"],
+    "title-secret":["sk-"+"x".repeat(24),"项目开发"],
+    "title-path":["folder/file","项目开发"]
+  };
+  if(titleTests[mode]) old.title=titleTests[mode][0];
   if(mode==="missing-field") delete old.projectId;
   let requests=0,claims=0,bindings=0,result,reads=0;
   const tools={
@@ -55,7 +62,7 @@ async function test(mode){
     mcp__codex_app__create_thread:async job=>{
       requests++;
       assert.equal(job.model,old.model);
-      assert.equal(job.title,mode==="group"?"【第3段】新主题":"【第3段】测试");
+      assert.equal(job.title,mode==="group"?"【第3段】新主题":"【第3段】"+(titleTests[mode]?.[1]??"测试"));
       assert.equal(job.thinking,effort==="persistent"?"ultra":effort);
       if (effort==="persistent") assert.match(job.prompt,/persistent.*ultra/);
       else assert.equal(job.prompt,"阅读 HANDOFF.md 继续执行");
@@ -113,7 +120,7 @@ async function test(mode){
   if(mode==="never-listed")assert.equal(reads,3);
   console.log("OK",mode);
 }
-for(const mode of ["slow","timeout","changed-session","explicit-null","conflicting-source","refresh","never-listed","managed","managed-conflict","managed-unassigned","managed-mismatch","missing-field","wrong-membership","project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"])await test(mode);
+for(const mode of ["title-task-runner","title-task-runner-suffix","title-secret","title-path","slow","timeout","changed-session","explicit-null","conflicting-source","refresh","never-listed","managed","managed-conflict","managed-unassigned","managed-mismatch","missing-field","wrong-membership","project","group","persistent","projectless","pinned","remote","worktree","duplicate","changed","unavailable","error","bad-id","bind-error","wrong-thinking","unknown","no-dispatch","no-record"])await test(mode);
 
 // 只模拟桌面工具。每个场景都核对旧会话 ID、来源以及是否发出归档请求。
 const archive = processCode + (await fs.readFile(new URL("../src/archive.js",import.meta.url),"utf8"))

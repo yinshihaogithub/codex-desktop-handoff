@@ -62,3 +62,9 @@ The stage operation saves a request ID, both document digests, topic and recap b
 领取、发送各自先在锁内读取快照，再释放锁核对项目和活动日志，回锁后检查快照、配置和暂停状态。子代理最新活跃分段失踪时，较旧的终态不能解除等待。活动检查和桌面调用之间仍存在时间差，新的并发操作可能在检查结束后到达。
 
 After an uncertain project write, `project-confirm` confines its reads to the original member list. It checks each live project assignment and working directory twice, then writes local receipts from the last member back to the source, retaining the original journal. A verified historical edge is eligible only for that confirmation. Normal bulk moves still reject branches.
+
+## Counting continuity / 计数连续性
+
+Numbered batches use distinct response IDs even when one response issues many tools. File cursors keep hashed call IDs and local activity, while independent per-file counters retain previously observed usage across cursor resets. Legacy estimates compare their coverage with the known IDs. A copied prefix shares its tool IDs with the earlier segment of the same thread, so the estimated total counts those IDs once. Calls in different threads remain separate.
+
+编号完整的批次直接按去重后的响应计数。首次观测没有编号时，仍保留估算，迟到的一条编号无法证明此前所有记录都已覆盖。缺号正文无法还原精确响应数，预测会等待足够证据。替换日志会重新读取上下文与生命周期，保留的工具哈希仅用于计数，不作为子代理已结束或交接已获授权的证据。

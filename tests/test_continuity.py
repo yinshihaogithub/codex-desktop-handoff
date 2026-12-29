@@ -155,6 +155,137 @@ class Continuity(unittest.TestCase):
         with self.assertRaises(self.h.Refuse):
             self.f.dispatch()
 
+    def test_parallel_batches_with_complete_ids_stay_exact(self):
+        for response in range(10):
+            for tool in range(8):
+                self.f.add("response_item", type="function_call", call_id=f"{response}-{tool}")
+            self.f.record(self.f.log, self.key, f"response-{response}")
+            self.h.hook(self.f.evt)
+        state = self.h.load(self.key)
+        self.assertEqual(self.h.totals(state), (10, 10, 0))
+        self.assertIsNone(state.get("phase"))
+        self.assertTrue(state["samples"])
+
+    def test_parallel_child_batch_and_repeated_ids_stay_exact(self):
+        child, path = self.f.make_child()
+        for response in range(4):
+            for tool in range(20):
+                with path.open("a") as writer:
+                    writer.write(json.dumps(dict(type="response_item", payload=dict(
+                        type="function_call", call_id=f"{response}-{tool}"))) + "\n")
+            self.f.record(path, child, str(response))
+            self.f.record(path, child, str(response))
+        self.f.record(self.f.log, self.key, "main")
+        self.h.hook(self.f.evt)
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (5, 1, 4))
+
+    def test_copied_segment_prefix_deduplicates_tool_calls(self):
+        for i in range(77):
+            self.f.add("response_item", type="function_call", call_id=str(i))
+        self.h.hook(self.f.evt)
+        newer = self.f.split_log(self.key)
+        rows = self.f.log.read_bytes().splitlines(keepends=True)
+        with newer.open("ab") as writer:
+            writer.write(b"".join(rows[1:]))
+            writer.write((json.dumps(dict(type="response_item", payload=dict(
+                type="function_call", call_id="new"))) + "\n").encode())
+        self.h.hook(dict(self.f.evt, transcript_path=str(newer)))
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (78, None, None))
+
+    def test_reused_call_id_in_distinct_threads_stays_separate(self):
+        self.f.add("response_item", type="function_call", call_id="same")
+        child, path = self.f.make_child()
+        with path.open("a") as writer:
+            writer.write(json.dumps(dict(type="response_item", payload=dict(
+                type="function_call", call_id="same"))) + "\n")
+        self.h.hook(self.f.evt)
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (2, None, None))
+
+    def test_log_replacement_preserves_unique_call_estimates(self):
+        for i in range(77):
+            self.f.add("response_item", type="function_call", call_id=str(i))
+        self.h.hook(self.f.evt)
+        header = self.f.log.read_bytes().splitlines(keepends=True)[0]
+        replacement = self.f.log.with_suffix(".new")
+        replacement.write_bytes(header)
+        replacement.replace(self.f.log)
+        self.f.add("response_item", type="function_call", call_id="after")
+        self.h.hook(self.f.evt)
+        state = self.h.load(self.key)
+        self.assertEqual(self.h.totals(state), (78, None, None))
+        self.assertEqual(state["phase"], "requested")
+        self.assertEqual(self.h.hook(self.f.evt), {})
+
+    def test_log_truncation_and_replay_do_not_inflate_estimates(self):
+        for i in range(135):
+            self.f.add("response_item", type="function_call", call_id=str(i))
+        self.h.hook(self.f.evt)
+        header = self.f.log.read_bytes().splitlines(keepends=True)[0]
+        self.f.log.write_bytes(header)
+        for i in range(5):
+            self.f.add("response_item", type="function_call", call_id=str(i))
+        self.h.hook(self.f.evt)
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (135, None, None))
+        self.f.add("response_item", type="function_call", call_id="new")
+        self.h.hook(self.f.evt)
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (136, None, None))
+
+    def test_replacement_child_log_preserves_estimate_and_privacy(self):
+        child, path = self.f.make_child()
+        for i in range(4):
+            with path.open("a") as writer:
+                writer.write(json.dumps(dict(type="response_item", payload=dict(
+                    type="function_call", call_id=f"synthetic-call-{i}"))) + "\n")
+        self.h.hook(self.f.evt)
+        header = path.read_bytes().splitlines(keepends=True)[0]
+        replacement = path.with_suffix(".new")
+        replacement.write_bytes(header)
+        replacement.replace(path)
+        self.f.record(path, child, "identified")
+        self.h.hook(self.f.evt)
+        state = self.h.load(self.key)
+        self.assertEqual(self.h.totals(state), (4, None, None))
+        self.assertNotIn("synthetic-call", json.dumps(state))
+
+    def test_explicit_missing_response_id_marks_estimate(self):
+        self.f.record(self.f.log, self.key, "first")
+        self.h.hook(self.f.evt)
+        self.f.add("token_usage_record", session_id=self.key, thread_id=self.key,
+                   usage={"total_tokens":13000})
+        self.h.hook(self.f.evt)
+        state = self.h.load(self.key)
+        self.assertIsNone(self.h.totals(state)[1])
+        self.assertFalse(state["samples"])
+        self.f.record(self.f.log, self.key, "new-response")
+        self.h.hook(self.f.evt)
+        state = self.h.load(self.key)
+        self.assertEqual(self.h.totals(state), (2, None, None))
+        self.assertFalse(state["samples"])
+
+    def test_version_five_parallel_estimate_is_rebuilt(self):
+        for response in range(10):
+            for tool in range(8):
+                self.f.add("response_item", type="function_call", call_id=f"{response}-{tool}")
+            self.f.record(self.f.log, self.key, str(response))
+        self.h.hook(self.f.evt)
+        state = self.h.load(self.key)
+        state["meter"].pop("counter_files")
+        slot = state["stats"].pop("slot")
+        state["stats"]["recent"] = list(state["stats"]["recent"])[-100:]
+        state["meter"]["estimates"][slot] = 80
+        state["meter"]["estimate"] = 80
+        self.h.store(self.key, state)
+        self.h.hook(self.f.evt)
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (10, 10, 0))
+
+    def test_call_deduplication_covers_more_than_recent_hundred(self):
+        for i in range(135):
+            self.f.add("response_item", type="function_call", call_id=str(i))
+        self.h.hook(self.f.evt)
+        self.f.add("response_item", type="function_call", call_id="0")
+        self.h.hook(self.f.evt)
+        self.assertEqual(self.h.totals(self.h.load(self.key)), (135, None, None))
+
     def test_mixed_child_id_does_not_reset_estimate(self):
         for i in range(77):
             self.f.add("response_item", type="custom_tool_call", call_id=str(i))

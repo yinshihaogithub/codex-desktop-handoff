@@ -59,9 +59,9 @@ NEXT | 核对桌面显示
 
 ## Counting and local records / 计数与本地记录
 
-Response IDs are deduplicated across the session. A segment with insufficient IDs keeps a separate estimate from its assistant messages and tool calls. The displayed count takes the larger of the estimated total and distinct IDs to avoid adding overlapping evidence twice. It can differ from actual model calls. The forecast waits for complete, identified samples. A single trailing action on an identified log can precede its usage record.
+Response IDs are deduplicated across the session. A complete numbered response can contain multiple tool calls. The helper estimates usage for a segment observed without response IDs and for an explicitly unnumbered usage record. Saved evidence of unnumbered calls survives file replacement and truncation. Hashed tool IDs deduplicate copied segments within the same thread. The displayed count takes the larger of the estimated total and distinct IDs to avoid adding overlapping evidence twice. It can differ from actual model calls. The forecast waits for complete, identified samples.
 
-没有足够响应编号时显示估算。编号补齐后重新采样。子代理日志丢失、尾行不完整或索引和日志不一致时，先排查活动状态。不要用估算推断子代理已经结束。显示的响应次数无法用于计费结算。
+已观测到的缺号历史仍显示估算，不能仅凭后来的一条编号认定整段已补齐。此前仅缺少尚未到达的编号时，足够编号覆盖计数后重新采样。若已经观测到一条完整用量记录缺少编号，后续另一条带编号记录不能证明前者已补齐，继续显示估算。同一份日志的替换、缩短和前缀重放不会清除已保存的工具编号。没有编号的消息仍只能估算，无法用于精确结算。子代理日志丢失、尾行不完整或索引和日志不一致时，先排查活动状态。不要用估算推断子代理已经结束。显示的响应次数无法用于计费结算。
 
 `history` uses the retained three lines for each verified receipt. No new configuration keys are needed. See [privacy and retention](privacy.md) before exporting. `project-confirm` without a project ID can preview a pending operation while paused. Recording the confirmation requires an enabled, unpaused project configuration with automatic creation enabled.
 
@@ -82,4 +82,4 @@ max_context_tokens = 140000
 
 An unversioned preset retains its options and uses 30 seconds when the old timeout field is absent. Legacy boolean archive settings are normalized on read. New versioned presets require the timeout. Unsupported config and state versions stop upgrade. `preflight` reports counts without writing thread records. State schema 1 is persisted on the next normal write. Unverifiable pending requests require a new review and summary. A mode change also invalidates the staged request.
 
-预检只读取记录，不会替用户执行旧任务。标为 `review_required` 的申请失去旧创建权。回到原会话后，按最新用户意图决定是否继续。跨版本升级保留已领取记录的创建风险，无法核实发送结果时禁止另建。正在执行的异常接管会阻止升级，尚未确认的创建、绑定或结果不明的项目写入会阻止卸载。预检分别统计摘要中断、待确认项目和已发出但未核实的项目操作。项目或分区操作进行期间暂缓升级和卸载。
+计数缓存升级时会重新核对有效日志，可纠正旧版并行批次的错误估算。交接阶段、原申请、暂停和外部操作回执保持独立。预检只读取记录，不会替用户执行旧任务。标为 `review_required` 的申请失去旧创建权。回到原会话后，按最新用户意图决定是否继续。跨版本升级保留已领取记录的创建风险，无法核实发送结果时禁止另建。正在执行的异常接管会阻止升级，尚未确认的创建、绑定或结果不明的项目写入会阻止卸载。预检分别统计摘要中断、待确认项目和已发出但未核实的项目操作。项目或分区操作进行期间暂缓升级和卸载。
