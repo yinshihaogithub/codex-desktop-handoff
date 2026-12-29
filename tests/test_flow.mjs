@@ -141,7 +141,9 @@ async function flow(mode) {
     const receive=prompt.split("\n").find(l=>l.includes(" receive "));
     const doc=await tools.exec_command({cmd:receive});
     assert.equal(doc.exit_code,0,doc.stderr);
-    assert.equal(doc.output.trim(),("原工作目录 "+root+"\n\n"+body).trim());
+    assert.ok(doc.output.includes("上段总结"));
+    assert.ok(doc.output.includes("codex://threads/"+old));
+    assert.ok(doc.output.trim().endsWith(("原工作目录 "+root+"\n\n"+body).trim()));
     assert.equal(JSON.parse(helper(["status",child])).segment,2);
     const code=prompt.split("```js\n")[1].split("\n```")[0];
     const archive=script(code);

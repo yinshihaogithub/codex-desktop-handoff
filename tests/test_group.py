@@ -227,6 +227,8 @@ class Receive(unittest.TestCase):
         self.assertEqual(parent["group_result"],new["group_receipt"])
         self.assertEqual(new["group_receipt"]["status"],"unconfirmed" if fail else "confirmed")
         if not fail:
+            self.assertIn("已核实侧栏分组", received)
+            self.assertIn(desk.group["name"], received)
             self.assertEqual(new["section_id"],desk.group["id"])
             self.assertEqual(new["generated_title"],job["title"])
 

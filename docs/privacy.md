@@ -16,3 +16,6 @@ In group mode, the local helper stores a short topic, generated title, section i
 `show-verify` outputs a one-use workflow containing sensitive local identifiers and the original receipt marker. Run it only in the original source chat. Its desktop read checks the first item of the returned recipient turn against the exact command. It requests no tool outputs and does not print or save the message body. Desktop tool results can still enter model context. Do not share the generated script, command output, project limits or report files publicly.
 
 异常核验需要读取指定接手方的交接指令，可能进入模型上下文。面板、诊断、分组回执及核验脚本仅供本机使用。旧分支摘要可能长期保留，使用共享设备时请单独检查。
+
+The private grouping receipt includes the verified sidebar section name for display. The receiving assistant is asked to show a redacted recap in chat.
+接手会话会收到先展示脱敏总结的提示，私有回执同时记录用于展示的分组名称。

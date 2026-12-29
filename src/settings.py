@@ -2,7 +2,7 @@
 from pathlib import Path
 import tomllib
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 CONFIG_VERSION = 1
 MODULES = ("state.py", "usage.py", "forecast.py", "checkpoint.py", "cleanup.py", "recovery.py",
            "migration.py", "diagnostics.py", "transfer.py", "hooks.py", "messages.py", "verify.js")

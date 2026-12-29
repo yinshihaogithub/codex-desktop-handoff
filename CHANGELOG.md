@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — Preview
+
+- Ask the recipient to show a short recap with the previous chat link, verified progress, pending work and the next step. Report the verified sidebar group name when available.
+
 ## 0.3.0 — Preview
 
 - Split creation into unsent, unknown, created and bound steps. Added original-recipient verification and a configurable binding wait.

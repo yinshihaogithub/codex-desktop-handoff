@@ -46,7 +46,7 @@ def server(home, binary):
                     require("id" not in message, "unexpected_request")
                 raise GroupError("disconnected")
             try:
-                rpc("initialize", {"clientInfo":{"name":"desktop_handoff_group", "version":"0.3.0"},
+                rpc("initialize", {"clientInfo":{"name":"desktop_handoff_group", "version":"0.3.1"},
                                    "capabilities":{"experimentalApi":True}})
                 print('{"method":"initialized"}', file=proc.stdin, flush=True)
                 yield rpc
@@ -148,6 +148,10 @@ def arrange(rpc, old, child, topic, expected=None, rename=None, *, journal=None,
     record(step="verify")
     after = pair()
     require(all(section(row) == target for row in after.values()), "unconfirmed")
+    name = after[old]["section"].get("name")
+    if isinstance(name, str) and name == after[child]["section"].get("name"):
+        # 分组名称仅用于本机展示，不参与匹配或执行。
+        record(section_name=name[:100])
     record(membership_verified=True)
     if rename and after[old].get("name") == rename[0] and rename[0] != rename[1]:
         require(log.get("inflight") != "title", "title_unconfirmed")
